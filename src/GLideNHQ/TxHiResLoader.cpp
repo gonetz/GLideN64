@@ -80,13 +80,19 @@ uint32_t TxHiResLoader::checkFileName(char* ident, char* filename,
 		return 0;
 	}
 
-	/* make sure filename contains ident */
-	pfilename = strstr(filename, ident);
-	if (!pfilename) {
+	/* make sure filename contains a prefix (prefix can be empty) */
+	strName = strchr(filename, '#');
+	if (!strName) {
 		return 0;
 	}
 
-	strName = pfilename + strlen(ident);
+	char prefix[MAX_PATH];
+	const size_t prefixLen = (size_t)(strName - filename);
+	if (prefixLen >= sizeof(prefix)) {
+		return 0;
+	}
+	memcpy(prefix, filename, prefixLen);
+	prefix[prefixLen] = '\0';
 
 	/* wildcard support */
 	if (strchr(strName, '$')) {
@@ -119,16 +125,16 @@ uint32_t TxHiResLoader::checkFileName(char* ident, char* filename,
 		{
 			default:
 			case 1:
-				sprintf(test_filename, "%s#%08X#%01X#%01X#$_%s", ident, *pChksum, *pFmt, *pSiz, end);
+				snprintf(test_filename, sizeof(test_filename), "%s#%08X#%01X#%01X#$_%s", prefix, *pChksum, *pFmt, *pSiz, end);
 				break;
 			case 2:
-				sprintf(test_filename, "%s#$#%01X#%01X#%08X_%s", ident, *pFmt, *pSiz, *pPalchksum, end);
+				snprintf(test_filename, sizeof(test_filename), "%s#$#%01X#%01X#%08X_%s", prefix, *pFmt, *pSiz, *pPalchksum, end);
 				break;
 			case 3:
-				sprintf(test_filename, "%s#%08X#%01X#%01X#%08X_%s", ident, *pChksum, *pFmt, *pSiz, *pPalchksum, end);
+				snprintf(test_filename, sizeof(test_filename), "%s#%08X#%01X#%01X#%08X_%s", prefix, *pChksum, *pFmt, *pSiz, *pPalchksum, end);
 				break;
 			case 4:
-				sprintf(test_filename, "%s#%08X#%01X#%01X_%s", ident, *pChksum, *pFmt, *pSiz, end);
+				snprintf(test_filename, sizeof(test_filename), "%s#%08X#%01X#%01X_%s", prefix, *pChksum, *pFmt, *pSiz, end);
 				break;
 		}
 
