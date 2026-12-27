@@ -279,6 +279,9 @@ void RSP_Init()
 	RSP.uc_start = RSP.uc_dstart = 0;
 	RSP.LLE = false;
 	RSP.infloop = false;
+	VI = VIInfo();
+	RDP_Init();
+	memset(TMEM, 0, sizeof(TMEM));
 
 	// get the name of the ROM
 	char romname[21];

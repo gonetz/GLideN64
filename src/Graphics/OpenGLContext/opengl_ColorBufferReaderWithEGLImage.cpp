@@ -19,11 +19,17 @@ ColorBufferReaderWithEGLImage::ColorBufferReaderWithEGLImage(CachedTexture *_pTe
 
 ColorBufferReaderWithEGLImage::~ColorBufferReaderWithEGLImage()
 {
-	m_hardwareBuffer.release();
+	if (m_bufferLocked) {
+		m_hardwareBuffer.unlock();
+		m_bufferLocked = false;
+	}
 
 	if (m_image != nullptr) {
 		eglDestroyImageKHR(eglGetDisplay(EGL_DEFAULT_DISPLAY), m_image);
+		m_image = nullptr;
 	}
+
+	m_hardwareBuffer.release();
 }
 
 void ColorBufferReaderWithEGLImage::_initBuffers()

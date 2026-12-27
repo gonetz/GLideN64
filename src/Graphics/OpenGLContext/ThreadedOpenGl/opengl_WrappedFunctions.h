@@ -734,6 +734,11 @@ public:
 		m_readPixelsBoundBuffer = buffer;
 	}
 
+	static void reset()
+	{
+		m_readPixelsBoundBuffer = 0;
+	}
+
 private:
 	void set(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type)
 	{
@@ -936,6 +941,13 @@ public:
 
 	static const char* getSmallestPtr() {
 		return reinterpret_cast<const char*>(smallestDataPtr);
+	}
+
+	static void reset() {
+		m_vertexAttributePointersRender.clear();
+		smallestDataPtrRender = nullptr;
+		m_vertexAttributePointers.clear();
+		smallestDataPtr = nullptr;
 	}
 
 private:
@@ -3234,6 +3246,12 @@ public:
 		return m_boundBuffers[target];
 	}
 
+	static void reset()
+	{
+		m_boundBuffersRender.clear();
+		m_boundBuffers.clear();
+	}
+
 	void commandToExecute() override
 	{
 		ptrBindBuffer(m_target, m_buffer);
@@ -3424,6 +3442,15 @@ public:
 		return m_accessTemp;
 	}
 
+	static void reset()
+	{
+		m_targetTemp = 0;
+		m_offsetTemp = 0;
+		m_lengthTemp = 0;
+		m_accessTemp = 0;
+		m_TempData.clear();
+	}
+
 private:
 	void set(GLenum target, GLintptr offset, GLsizeiptr length, GLbitfield access, const PoolBufferPointer& data)
 	{
@@ -3491,6 +3518,12 @@ public:
 		std::unique_lock<std::mutex> lock(m_mapMutex);
 		verifyBuffer(buffer, length);
 		return m_data[buffer];
+	}
+
+	static void reset()
+	{
+		std::unique_lock<std::mutex> lock(m_mapMutex);
+		m_data.clear();
 	}
 
 private:

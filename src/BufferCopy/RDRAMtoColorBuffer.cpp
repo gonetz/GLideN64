@@ -30,6 +30,7 @@ RDRAMtoColorBuffer & RDRAMtoColorBuffer::get()
 
 void RDRAMtoColorBuffer::init()
 {
+	reset();
 	const FramebufferTextureFormats & fbTexFormats = gfxContext.getFramebufferTextureFormats();
 
 	m_pTexture = textureCache().addFrameBufferTexture(textureTarget::TEXTURE_2D);
@@ -74,6 +75,7 @@ void RDRAMtoColorBuffer::init()
 
 void RDRAMtoColorBuffer::destroy()
 {
+	reset();
 	if (m_pTexture != nullptr) {
 		textureCache().removeFrameBufferTexture(m_pTexture);
 		m_pTexture = nullptr;

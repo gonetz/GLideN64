@@ -211,8 +211,11 @@ int PluginAPI::RomOpen()
 	RSP_Init();
 	GBI.init();
 	Config_LoadConfig();
-	if (!dwnd().start())
+	if (!dwnd().start()) {
+		GBI.destroy();
+		osal_keys_quit();
 		return 0;
+	}
 #endif
 
 	m_bRomOpen = true;

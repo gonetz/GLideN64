@@ -113,6 +113,15 @@ namespace opengl {
 	}
 #endif
 
+	static void resetWrappedGlState()
+	{
+		GlReadPixelsAsyncCommand::reset();
+		GlVertexAttribPointerManager::reset();
+		GlBindBufferCommand::reset();
+		GlMapBufferRangeWriteAsyncCommand::reset();
+		GlMapBufferRangeReadAsyncCommand::reset();
+	}
+
 	void FunctionWrapper::setThreadedMode(u32 _threaded)
 	{
 #ifdef GL_DEBUG
@@ -122,6 +131,19 @@ namespace opengl {
 		m_lastProfilingOutput = std::chrono::high_resolution_clock::now();
 #endif
 #else
+		if (m_commandExecutionThread.joinable()) {
+			m_shutdown = true;
+			{
+				std::lock_guard<std::mutex> lock(m_condvarMutex);
+				m_condition.notify_all();
+			}
+			m_commandExecutionThread.join();
+		}
+
+		m_fastVertexAttributes = false;
+		m_swapBuffersQueued = 0;
+		resetWrappedGlState();
+
 		if (_threaded == 1) {
 			m_threaded_wrapper = true;
 			m_shutdown = false;
@@ -1458,7 +1480,7 @@ namespace opengl {
 
 	void FunctionWrapper::CoreVideo_Quit()
 	{
-		if (m_threaded_wrapper) {
+		if (m_threaded_wrapper && m_commandExecutionThread.joinable()) {
 			executeCommand(CoreVideoQuitCommand::get());
 			executeCommand(ShutdownCommand::get());
 		}
@@ -1468,7 +1490,7 @@ namespace opengl {
 		m_shutdown = true;
 
 #ifndef GL_DEBUG
-		if (m_threaded_wrapper) {
+		if (m_commandExecutionThread.joinable()) {
 			// Under the mutex, for the same reason as ReduceSwapBuffersQueued.
 			{
 				std::lock_guard<std::mutex> lock(m_condvarMutex);
@@ -1476,7 +1498,11 @@ namespace opengl {
 			}
 			m_commandExecutionThread.join();
 		}
+		m_threaded_wrapper = false;
 #endif
+		m_fastVertexAttributes = false;
+		m_swapBuffersQueued = 0;
+		resetWrappedGlState();
 	}
 
 	m64p_error FunctionWrapper::CoreVideo_SetVideoMode(int screenWidth, int screenHeight, int bitsPerPixel, m64p_video_mode mode, m64p_video_flags flags)

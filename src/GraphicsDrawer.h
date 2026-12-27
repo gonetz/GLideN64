@@ -2,6 +2,7 @@
 #include <memory>
 #include <array>
 #include <vector>
+#include <mutex>
 #include <list>
 #include <chrono>
 #include <string>
@@ -242,5 +243,6 @@ private:
 	BgDepthCopyMode m_depthCopyMode{ BgDepthCopyMode::eNone };
 	TexrectDrawer m_texrectDrawer;
 	OSDMessages m_osdMessages;
+	std::mutex m_osdMutex;
 	mutable Statistics m_statistics;
 };

@@ -36,6 +36,9 @@ TexrectDrawer::TexrectDrawer()
 
 void TexrectDrawer::init()
 {
+	m_numRects = 0;
+	m_pBuffer = nullptr;
+	m_vecRectCoords.clear();
 	const FramebufferTextureFormats & fbTexFormats = gfxContext.getFramebufferTextureFormats();
 
 	m_FBO = gfxContext.createFramebuffer();
@@ -93,6 +96,9 @@ void TexrectDrawer::init()
 
 void TexrectDrawer::destroy()
 {
+	m_numRects = 0;
+	m_pBuffer = nullptr;
+	m_vecRectCoords.clear();
 	gfxContext.deleteFramebuffer(m_FBO);
 	if (m_pTexture != nullptr) {
 		textureCache().removeFrameBufferTexture(m_pTexture);
