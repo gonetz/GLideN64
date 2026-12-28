@@ -1810,14 +1810,19 @@ void F5Naboo_GenVertices0C()
 
 	u32 dmemSrcAddr2 = dmemSrcAddr + 8;
 	u32 dmemDstAddr2 = _SHIFTR(*CAST_DMEM(const u32*, dmemSrcAddr2), 16, 16);
-	u32 rdramAddrShift = _SHIFTR(*CAST_DMEM(const u32*, 0xDBC), 16, 16);
-	memcpy(DMEM + dmemDstAddr2, RDRAM + rdramAddr + rdramAddrShift, 40);
+	const s32 rdramAddrShift = static_cast<s16>(_SHIFTR(*CAST_DMEM(const u32*, 0xDBC), 16, 16));
+	const u32 rdramAddrRow2 = static_cast<u32>(static_cast<s32>(rdramAddr) + rdramAddrShift) & 0x00FFFFFFU;
+	if (rdramAddrRow2 + 40U <= RDRAMSize && dmemDstAddr2 + 40U <= 0x1000U)
+		memcpy(DMEM + dmemDstAddr2, RDRAM + rdramAddrRow2, 40);
 
 	const u32 flag = _SHIFTR(params[0], 12, 4);
 	if (flag > 7) {
-		u32 rdramAddr2 = _SHIFTR(params[5], 0, 24);
-		memcpy(DMEM + dmemDstAddr + 0x78, RDRAM + rdramAddr2, 40);
-		memcpy(DMEM + dmemDstAddr2 + 0x78, RDRAM + rdramAddr2 + rdramAddrShift, 40);
+		const u32 rdramAddr2 = _SHIFTR(params[5], 0, 24);
+		const u32 rdramAddr2Row2 = static_cast<u32>(static_cast<s32>(rdramAddr2) + rdramAddrShift) & 0x00FFFFFFU;
+		if (rdramAddr2 + 40U <= RDRAMSize && dmemDstAddr + 0x78U + 40U <= 0x1000U)
+			memcpy(DMEM + dmemDstAddr + 0x78, RDRAM + rdramAddr2, 40);
+		if (rdramAddr2Row2 + 40U <= RDRAMSize && dmemDstAddr2 + 0x78U + 40U <= 0x1000U)
+			memcpy(DMEM + dmemDstAddr2 + 0x78, RDRAM + rdramAddr2Row2, 40);
 	}
 
 	// Step 2
@@ -2032,14 +2037,19 @@ void F5Naboo_GenVertices09()
 
 	u32 dmemSrcAddr2 = dmemSrcAddr + 8;
 	u32 dmemDstAddr2 = _SHIFTR(*CAST_DMEM(const u32*, dmemSrcAddr2), 16, 16);
-	u32 rdramAddrShift = _SHIFTR(*CAST_DMEM(const u32*, 0xDBC), 16, 16);
-	memcpy(DMEM + dmemDstAddr2, RDRAM + rdramAddr + rdramAddrShift, 40);
+	const s32 rdramAddrShift = static_cast<s16>(_SHIFTR(*CAST_DMEM(const u32*, 0xDBC), 16, 16));
+	const u32 rdramAddrRow2 = static_cast<u32>(static_cast<s32>(rdramAddr) + rdramAddrShift) & 0x00FFFFFFU;
+	if (rdramAddrRow2 + 40U <= RDRAMSize && dmemDstAddr2 + 40U <= 0x1000U)
+		memcpy(DMEM + dmemDstAddr2, RDRAM + rdramAddrRow2, 40);
 
 	const u32 flag = _SHIFTR(params[0], 12, 4);
 	if (flag > 7) {
-		u32 rdramAddr2 = _SHIFTR(params[5], 0, 24);
-		memcpy(DMEM + dmemDstAddr + 0x78, RDRAM + rdramAddr2, 40);
-		memcpy(DMEM + dmemDstAddr2 + 0x78, RDRAM + rdramAddr2 + rdramAddrShift, 40);
+		const u32 rdramAddr2 = _SHIFTR(params[5], 0, 24);
+		const u32 rdramAddr2Row2 = static_cast<u32>(static_cast<s32>(rdramAddr2) + rdramAddrShift) & 0x00FFFFFFU;
+		if (rdramAddr2 + 40U <= RDRAMSize && dmemDstAddr + 0x78U + 40U <= 0x1000U)
+			memcpy(DMEM + dmemDstAddr + 0x78, RDRAM + rdramAddr2, 40);
+		if (rdramAddr2Row2 + 40U <= RDRAMSize && dmemDstAddr2 + 0x78U + 40U <= 0x1000U)
+			memcpy(DMEM + dmemDstAddr2 + 0x78, RDRAM + rdramAddr2Row2, 40);
 	}
 
 	// Step 2
@@ -2345,7 +2355,15 @@ void F5INDI_MoveWord(u32 _w0, u32 _w1)
 {
 	DebugMsg(DEBUG_NORMAL, "F5INDI_MoveWord (0x%08x, 0x%08x)\n", _w0, _w1);
 	const u32 destAddr = _SHIFTR(_w0, 0, 12);
-	*CAST_DMEM(u32*, destAddr) = _w1;
+	if ((destAddr & 3U) == 0U) {
+		*CAST_DMEM(u32*, destAddr) = _w1;
+	} else {
+		// Unaligned big-endian store into 32-bit word-swapped LE DMEM (e.g. 0x0DBA rowStride).
+		DMEM[((destAddr + 0U) & 0x0FFFU) ^ 3U] = static_cast<u8>(_SHIFTR(_w1, 24, 8));
+		DMEM[((destAddr + 1U) & 0x0FFFU) ^ 3U] = static_cast<u8>(_SHIFTR(_w1, 16, 8));
+		DMEM[((destAddr + 2U) & 0x0FFFU) ^ 3U] = static_cast<u8>(_SHIFTR(_w1,  8, 8));
+		DMEM[((destAddr + 3U) & 0x0FFFU) ^ 3U] = static_cast<u8>(_SHIFTR(_w1,  0, 8));
+	}
 
 	switch (destAddr) {
 	case G_MWO_CLIP_RNX:
