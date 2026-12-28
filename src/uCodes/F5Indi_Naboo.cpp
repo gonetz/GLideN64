@@ -1038,9 +1038,9 @@ u32 F5INDI_TexrectGenVertexMask(u32 _mask, u32 _limAddr, u32 _vtxAddr)
 	u32 S = 0xFFFFFFFE;
 	const SWVertex * vertex = CAST_RDRAM(const SWVertex*, _vtxAddr);
 	for (u32 i = 0; i < 0x20; ++i) {
-		if (vertex[i].x > XL && vertex[i].x < XR &&
-				vertex[i].y > YL && vertex[i].y < YR &&
-				vertex[i].z > ZL && vertex[i].z < ZR) {
+		if (vertex[i].x >= XL && vertex[i].x < XR &&
+				vertex[i].y >= YL && vertex[i].y < YR &&
+				vertex[i].z >= ZL && vertex[i].z < ZR) {
 			_mask &= S;
 		}
 		S = (S << 1) | 1;
@@ -1144,11 +1144,32 @@ void F5INDI_TexrectGen()
 	const u64 R = (_SHIFTL(params[6], 16, 16)) | _SHIFTR(mp, 0, 16);
 	const u32 colorScale = params[3];
 
+	const u16* v0_data = CAST_DMEM(const u16*, 0x128);
+	const u16 X0 = v0_data[0x0 ^ 1];
+	const u16 Y0 = v0_data[0x1 ^ 1];
+	const u16 Z0 = v0_data[0x2 ^ 1];
+	const bool needAdjustVtx = (X0 | Y0 | Z0) != 0;
+	const f32 clipRatio = (gSP.clipRatio > 0) ? static_cast<f32>(gSP.clipRatio) : 2.0f;
+	const f32 adjustScale = dwnd().getAdjustScale();
+
 	s32 count = _SHIFTR(params[0], 16, 8);
 	u32 vtxAddr = _SHIFTR(params[2], 0, 24);
 	for (; count > 0; --count) {
+		if (vtxAddr + 0x100U > RDRAMSize)
+			break;
 		const SWVertex * vertex = CAST_RDRAM(const SWVertex*, vtxAddr);
-		gSPSWVertex(vertex, 0x20, nullptr);
+		if (!needAdjustVtx) {
+			gSPSWVertex(vertex, 0x20, nullptr);
+		} else {
+			SWVertex adjVtx[0x20];
+			for (u32 i = 0; i < 0x20; ++i) {
+				adjVtx[i] = vertex[i];
+				adjVtx[i].x += X0;
+				adjVtx[i].y += Y0;
+				adjVtx[i].z += Z0;
+			}
+			gSPSWVertex(adjVtx, 0x20, nullptr);
+		}
 		u32 K = params[8];
 		u32 B = params[9] & 0xFF;
 		u32 limAddr = 0xC28;
@@ -1164,8 +1185,16 @@ void F5INDI_TexrectGen()
 				continue;
 
 			const SPVertex & v = drawer.getVertex(i);
-			if (v.clip != 0)
+			if (v.w <= 0.0f)
 				continue;
+			// Retail ov_24:1e48 checks guardband clip mask 0x4343 (+/-clipRatio*w in X/Y, +/-w in Z).
+			const f32 scaledX = v.x * adjustScale;
+			const f32 xyClip = clipRatio * v.w;
+			if (scaledX < -xyClip || scaledX > xyClip ||
+				v.y < -xyClip || v.y > xyClip ||
+				v.z < -v.w || v.z > v.w)
+				continue;
+
 			const f32 screenX = v.x / v.w * gSP.viewport.vscale[0] + gSP.viewport.vtrans[0];
 			const f32 screenY = -v.y / v.w * gSP.viewport.vscale[1] + gSP.viewport.vtrans[1];
 			const u32 w_i = std::max(1U, u32(v.w));
@@ -1183,9 +1212,9 @@ void F5INDI_TexrectGen()
 				offset_x_i = 4;
 			const f32 offset_x_f = _FIXED2FLOAT(static_cast<u32>(offset_x_i), 2);
 			const f32 ulx = screenX - offset_x_f;
-			s32 G = screenX - offset_x_f > 0.0f ? 0 : static_cast<s32>(screenX - offset_x_f);
-			const f32 lrx = std::max(0.0f, screenX + offset_x_f);
-			if (lrx - ulx <= 0.0f)
+			const f32 cl_ulx = std::max(0.0f, ulx);
+			const f32 cl_lrx = std::max(0.0f, screenX + offset_x_f);
+			if (cl_lrx <= cl_ulx)
 				continue;
 
 			u64 offset_y_i = (yScale * inv_w) >> 32;
@@ -1196,43 +1225,42 @@ void F5INDI_TexrectGen()
 				offset_y_i = 4;
 			const f32 offset_y_f = _FIXED2FLOAT(static_cast<u32>(offset_y_i), 2);
 			const f32 uly = screenY - offset_y_f;
-			s32 H = screenY - offset_y_f > 0.0f ? 0 : static_cast<s32>(screenY - offset_y_f);
-			const f32 lry = std::max(0.0f, screenY + offset_y_f);
-			if (lry - uly <= 0.0f)
+			const f32 cl_uly = std::max(0.0f, uly);
+			const f32 cl_lry = std::max(0.0f, screenY + offset_y_f);
+			if (cl_lry <= cl_uly)
 				continue;
 
 			const u64 Q1 = Q * 0x40 / offset_x_i;
-			const u16 dsdx_i = static_cast<u16>(Q1 >> 16);
+			const s16 dsdx_s = static_cast<s16>(static_cast<u16>(Q1 >> 16));
 			const u64 R1 = R * 0x40 / offset_y_i;
-			const u16 dtdy_i = static_cast<u16>(R1 >> 16);
+			const s16 dtdy_s = static_cast<s16>(static_cast<u16>(R1 >> 16));
 
-			const u64 U = std::min(Q1 * 0x40U, static_cast<u64>(0x7FFFFFFFU));
-			const u16 U1 = static_cast<u16>(((0-U) * G) >> 16);
-			const s16 S = (U1 - 2) * 8;
+			// Retail ov_24:1ebc-1f38: S = (((-(dsdx_s << 6) * min(ulx_10_2, 0)) >> 16) - 2) * 8.
+			const s32 G = (ulx < 0.0f) ? static_cast<s32>(ulx * 4.0f) : 0;
+			const s32 H = (uly < 0.0f) ? static_cast<s32>(uly * 4.0f) : 0;
+			const s16 S = static_cast<s16>(((-(static_cast<s64>(dsdx_s) << 6) * G >> 16) - 2) * 8);
+			const s16 T = static_cast<s16>(((-(static_cast<s64>(dtdy_s) << 6) * H >> 16) - 2) * 8);
 
-			const u64 V = std::min(R1 * 0x40U, static_cast<u64>(0x7FFFFFFFU));
-			const u16 V1 = static_cast<u16>(((0-V) * H) >> 16);
-			const s16 T = (V1 - 2) * 8;
-
-			const f32 dsdx = _FIXED2FLOAT((s16)dsdx_i, 10);
-			const f32 dtdy = _FIXED2FLOAT((s16)dtdy_i, 10);
+			const f32 dsdx = _FIXED2FLOAT(dsdx_s, 10);
+			const f32 dtdy = _FIXED2FLOAT(dtdy_s, 10);
 
 			gDP.primDepth.z = v.z / v.w * gSP.viewport.vscale[2] + gSP.viewport.vtrans[2];
 			gDP.primDepth.deltaZ = 0.0f;
 			DebugMsg(DEBUG_NORMAL, "SetPrimDepth( %f, %f );\n", gDP.primDepth.z, gDP.primDepth.deltaZ);
 
 			const u32 primColor = *CAST_DMEM(const u32*, 0x380 + _SHIFTR(vertex[i].flag, 0, 8));
-			gDP.primColor.r = _FIXED2FLOATCOLOR(((_SHIFTR(primColor, 24, 8) * _SHIFTR(colorScale, 24, 8)) >> 8), 8);
-			gDP.primColor.g = _FIXED2FLOATCOLOR(((_SHIFTR(primColor, 16, 8) * _SHIFTR(colorScale, 16, 8)) >> 8), 8);
-			gDP.primColor.b = _FIXED2FLOATCOLOR(((_SHIFTR(primColor,  8, 8) * _SHIFTR(colorScale,  8, 8)) >> 8), 8);
-			gDP.primColor.a = _FIXED2FLOATCOLOR(((_SHIFTR(primColor,  0, 8) * _SHIFTR(colorScale,  0, 8)) >> 8), 8);
+			gDPSetPrimColor(0, 0,
+				(_SHIFTR(primColor, 24, 8) * _SHIFTR(colorScale, 24, 8)) >> 8,
+				(_SHIFTR(primColor, 16, 8) * _SHIFTR(colorScale, 16, 8)) >> 8,
+				(_SHIFTR(primColor,  8, 8) * _SHIFTR(colorScale,  8, 8)) >> 8,
+				(_SHIFTR(primColor,  0, 8) * _SHIFTR(colorScale,  0, 8)) >> 8);
 			DebugMsg(DEBUG_NORMAL, "SetPrimColor( %f, %f, %f, %f )\n",
 			         gDP.primColor.r, gDP.primColor.g, gDP.primColor.b, gDP.primColor.a);
 
 #ifdef F5INDI_PARTICLE_OPT
-			F5INDI_AddParticle(ulx, uly, lrx, lry, S, T, dsdx, dtdy);
+			F5INDI_AddParticle(cl_ulx, cl_uly, cl_lrx, cl_lry, S, T, dsdx, dtdy);
 #else
-			gDPTextureRectangle(ulx, uly, lrx, lry, 0, S, T, dsdx, dtdy, false);
+			gDPTextureRectangle(cl_ulx, cl_uly, cl_lrx, cl_lry, 0, S, T, dsdx, dtdy, false);
 #endif
 		}
 		vtxAddr += 0x100;
@@ -1250,7 +1278,15 @@ void F5Naboo_TexrectGen()
 
 	const u32 vtxIdx = ((params[0] >> 5) & 0x07F8) / 40;
 	const SPVertex & v = dwnd().getDrawer().getVertex(vtxIdx);
-	if (v.clip != 0)
+	if (v.w <= 0.0f)
+		return;
+	// Retail ov_15:1d70 checks guardband clip mask 0x4343 (+/-clipRatio*w in X/Y, +/-w in Z).
+	const f32 clipRatio = (gSP.clipRatio > 0) ? static_cast<f32>(gSP.clipRatio) : 2.0f;
+	const f32 scaledX = v.x * dwnd().getAdjustScale();
+	const f32 xyClip = clipRatio * v.w;
+	if (scaledX < -xyClip || scaledX > xyClip ||
+		v.y < -xyClip || v.y > xyClip ||
+		v.z < -v.w || v.z > v.w)
 		return;
 
 	const f32 screenX = v.x / v.w * gSP.viewport.vscale[0] + gSP.viewport.vtrans[0];
@@ -1277,11 +1313,13 @@ void F5Naboo_TexrectGen()
 
 	const f32 ulx = screenX - offset_x_f;
 	const f32 lrx = screenX + offset_x_f;
-	if (lrx - ulx <= 0.0f)
-		return;
 	const f32 uly = screenY - offset_y_f;
 	const f32 lry = screenY + offset_y_f;
-	if (lry - uly <= 0.0f)
+	const f32 cl_ulx = std::max(0.0f, ulx);
+	const f32 cl_uly = std::max(0.0f, uly);
+	const f32 cl_lrx = std::max(0.0f, lrx);
+	const f32 cl_lry = std::max(0.0f, lry);
+	if (cl_lrx <= cl_ulx || cl_lry <= cl_uly)
 		return;
 
 	u32 param4X = params[4] & 0xFFFF0000;
@@ -1297,41 +1335,36 @@ void F5Naboo_TexrectGen()
 	if (flip)
 		std::swap(offset_x_i, offset_y_i);
 
+	if (offset_x_i == 0 || offset_y_i == 0)
+		return;
+
 	u16 dsdx_i = (u16)((param4X / offset_x_i) >> 10);
 	u16 dtdy_i = (u16)((param4Y / offset_y_i) >> 10);
 	u16 E = 0, F = 0;
 
 	if ((params[0] & 2) != 0) {
-		dsdx_i = -dsdx_i;
-		E = _SHIFTR(params[4], 16, 16);;
+		dsdx_i = static_cast<u16>(-static_cast<s16>(dsdx_i));
+		E = _SHIFTR(params[4], 16, 16);
 	}
 
 	if ((params[0] & 4) != 0) {
-		dtdy_i = -dtdy_i;
-		F = _SHIFTR(params[4], 0, 16);;
+		dtdy_i = static_cast<u16>(-static_cast<s16>(dtdy_i));
+		F = _SHIFTR(params[4], 0, 16);
 	}
 
-	const f32 dsdx = _FIXED2FLOAT((s16)dsdx_i, 10);
-	const f32 dtdy = _FIXED2FLOAT((s16)dtdy_i, 10);
+	const s16 dsdx_s = static_cast<s16>(dsdx_i);
+	const s16 dtdy_s = static_cast<s16>(dtdy_i);
+	const f32 dsdx = _FIXED2FLOAT(dsdx_s, 10);
+	const f32 dtdy = _FIXED2FLOAT(dtdy_s, 10);
 
-	if (flip)
-		std::swap(dsdx_i, dtdy_i);
-
-	u16 S, T;
-
-	if (ulx > 0) {
-		S = E + 0xFFF0;
-	} else {
-		const int ulx_i = int(ulx * 4.0f);
-		S = ((0 - (dsdx_i << 6) * ulx_i) << 3) + E + 0xFFF0;
-	}
-
-	if (uly > 0) {
-		T = F + 0xFFF0;
-	} else {
-		const int uly_i = int(uly * 4.0f);
-		T = ((0 - (dtdy_i << 6) * uly_i) << 3) + F + 0xFFF0;
-	}
+	// Retail ov_15:1e68-1ec8: shift S/T for negative ulx/uly (10.2 fixed-point),
+	// swapping ulx/uly (not dsdx/dtdy) when flip is set.
+	const s32 neg_ulx = (ulx < 0.0f) ? static_cast<s32>(ulx * 4.0f) : 0;
+	const s32 neg_uly = (uly < 0.0f) ? static_cast<s32>(uly * 4.0f) : 0;
+	const s32 off_s = static_cast<s32>(((-(static_cast<s64>(dsdx_s) << 6) * (flip ? neg_uly : neg_ulx)) >> 16) << 3);
+	const s32 off_t = static_cast<s32>(((-(static_cast<s64>(dtdy_s) << 6) * (flip ? neg_ulx : neg_uly)) >> 16) << 3);
+	const s16 S = static_cast<s16>(static_cast<s32>(E) + off_s - 16);
+	const s16 T = static_cast<s16>(static_cast<s32>(F) + off_t - 16);
 
 	F5INDI_DoSubDList();
 
@@ -1339,22 +1372,27 @@ void F5Naboo_TexrectGen()
 	gDP.primDepth.deltaZ = 0.0f;
 
 	const u32 primColor = params[7];
-	gDP.primColor.r = _FIXED2FLOATCOLOR(_SHIFTR(primColor, 24, 8), 8);
-	gDP.primColor.g = _FIXED2FLOATCOLOR(_SHIFTR(primColor, 16, 8), 8);
-	gDP.primColor.b = _FIXED2FLOATCOLOR(_SHIFTR(primColor,  8, 8), 8);
-	gDP.primColor.a = _FIXED2FLOATCOLOR(_SHIFTR(primColor,  0, 8), 8);
+	gDPSetPrimColor(0, 0,
+		_SHIFTR(primColor, 24, 8),
+		_SHIFTR(primColor, 16, 8),
+		_SHIFTR(primColor,  8, 8),
+		_SHIFTR(primColor,  0, 8));
 	DebugMsg(DEBUG_NORMAL, "SetPrimColor( %f, %f, %f, %f )\n",
 	         gDP.primColor.r, gDP.primColor.g, gDP.primColor.b, gDP.primColor.a);
 
+	// Retail ov_15:1f1c-1f40: fog RGB comes from params[2] and fog alpha from vertex fog.
 	if ((gSP.geometryMode & G_FOG) != 0) {
-		const u32 fogColor = (params[7] & 0xFFFFFF00) | u32(v.a*255.0f);
+		const f32 ndcZ = v.z / v.w;
+		const f32 fogF = std::min(1.0f, std::max(0.0f, ndcZ * gSP.fog.multiplierf + gSP.fog.offsetf));
+		const u32 fogA = static_cast<u32>(fogF * 255.0f);
+		const u32 fogColor = (params[2] & 0xFFFFFF00) | fogA;
 		gDPSetFogColor(_SHIFTR(fogColor, 24, 8),	// r
 		                _SHIFTR(fogColor, 16, 8),	// g
 		                _SHIFTR(fogColor, 8, 8),	// b
 		                _SHIFTR(fogColor, 0, 8));	// a
 	}
 
-	gDPTextureRectangle(ulx, uly, lrx, lry, gSP.texture.tile, (s16)S, (s16)T, dsdx, dtdy, flip);
+	gDPTextureRectangle(cl_ulx, cl_uly, cl_lrx, cl_lry, gSP.texture.tile, S, T, dsdx, dtdy, flip);
 }
 
 static
