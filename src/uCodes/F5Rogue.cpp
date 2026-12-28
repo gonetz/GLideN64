@@ -184,6 +184,7 @@ void F3DSWRS_PrepareVertices(const u32* _vert,
 							 const u32* _colorIdx,
 							 const u8* _texbase,
 							 bool _useTex,
+							 bool _scaleTex,
 							 bool _persp,
 							 u32 _num)
 {
@@ -204,22 +205,20 @@ void F3DSWRS_PrepareVertices(const u32* _vert,
 
 		if (_useTex) {
 			const u32 st = *(u32*)&_texbase[4 * i];
-			u32 s = (s16)_SHIFTR(st, 16, 16);
-			u32 t = (s16)_SHIFTR(st, 0, 16);
-			if ((s & 0x8000) != 0)
-				s |= ~0xffff;
-			if ((t & 0x8000) != 0)
-				t |= ~0xffff;
-			const u32 VMUDN_S = s * sscale;
-			const u32 VMUDN_T = t * tscale;
-			const s16 low_acum_S = _SHIFTR(VMUDN_S, 16, 16);
-			const s16 low_acum_T = _SHIFTR(VMUDN_T, 16, 16);
-			const u32 VMADH_S = s * sscale1;
-			const u32 VMADH_T = t * tscale1;
-			const s16 hi_acum_S = _SHIFTR(VMADH_S, 0, 16);
-			const s16 hi_acum_T = _SHIFTR(VMADH_T, 0, 16);
-			const s16 scaledS = low_acum_S + hi_acum_S;
-			const s16 scaledT = low_acum_T + hi_acum_T;
+			s16 scaledS, scaledT;
+			if (_scaleTex) {
+				const s32 s = static_cast<s16>(_SHIFTR(st, 16, 16));
+				const s32 t = static_cast<s16>(_SHIFTR(st, 0, 16));
+				const s32 low_acum_S = static_cast<s16>(_SHIFTR(static_cast<u32>(s) * sscale, 16, 16));
+				const s32 low_acum_T = static_cast<s16>(_SHIFTR(static_cast<u32>(t) * tscale, 16, 16));
+				const s32 hi_acum_S = static_cast<s16>(_SHIFTR(static_cast<u32>(s) * sscale1, 0, 16));
+				const s32 hi_acum_T = static_cast<s16>(_SHIFTR(static_cast<u32>(t) * tscale1, 0, 16));
+				scaledS = static_cast<s16>(std::max(-32768, std::min(32767, low_acum_S + hi_acum_S)));
+				scaledT = static_cast<s16>(std::max(-32768, std::min(32767, low_acum_T + hi_acum_T)));
+			} else {
+				scaledS = static_cast<s16>(_SHIFTR(st, 16, 16));
+				scaledT = static_cast<s16>(_SHIFTR(st, 0, 16));
+			}
 
 			if (_persp) {
 				vtx.s = _FIXED2FLOAT(scaledS, 5);
@@ -884,7 +883,7 @@ void TriGen0000()
 	TriGen00_BuildTextureCoords(5, params, texCoords);
 
 	F3DSWRS_PrepareVertices(nullptr, (u8*)colorData.data(),
-							colorIndices.data(), (u8*)texCoords.data(), true, false, vtxSize);
+							colorIndices.data(), (u8*)texCoords.data(), true, false, gDP.otherMode.texturePersp != 0, vtxSize);
 
 	// Step 5. Prepare triangles, sort them by z and draw.
 
@@ -952,7 +951,7 @@ void TriGen0001()
 	TriGen00_BuildTextureCoords(3, params, texCoords);
 
 	F3DSWRS_PrepareVertices(nullptr, (u8*)colorData.data(),
-							colorIndices.data(), (u8*)texCoords.data(), true, false, vtxSize);
+							colorIndices.data(), (u8*)texCoords.data(), true, false, gDP.otherMode.texturePersp != 0, vtxSize);
 
 	// Step 5. Prepare triangles, sort them by z and draw.
 
@@ -997,7 +996,7 @@ void TriGen02()
 	const u32 tex = _SHIFTR(params[7], 0, 16);
 	const u32 texbase[4] = { tex, tex | (tex << 16), 0, (tex << 16) };
 
-	F3DSWRS_PrepareVertices(vert, (u8*)colorbase, color, (u8*)texbase, true, false, 4);
+	F3DSWRS_PrepareVertices(vert, (u8*)colorbase, color, (u8*)texbase, true, false, gDP.otherMode.texturePersp != 0, 4);
 
 	SPVertex & vtx2 = drawer.getVertex(v2);
 	SPVertex & vtx3 = drawer.getVertex(v3);
@@ -1120,7 +1119,7 @@ void F3DSWRS_Tri(u32 _w0, u32 _w1)
 
 	const bool useTex = (_w0 & 2) != 0;
 	const u8 * texbase = RDRAM + RSP.PC[RSP.PCi] + 16;
-	F3DSWRS_PrepareVertices(vert, RDRAM + gSP.vertexColorBase, colorIdx, texbase, useTex, gDP.otherMode.texturePersp != 0, bTri2 ? 4 : 3);
+	F3DSWRS_PrepareVertices(vert, RDRAM + gSP.vertexColorBase, colorIdx, texbase, useTex, true, gDP.otherMode.texturePersp != 0, bTri2 ? 4 : 3);
 
 	if (useTex)
 		RSP.PC[RSP.PCi] += 16;
