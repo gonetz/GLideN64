@@ -64,15 +64,26 @@ void _ProcessDList()
 static
 void _ProcessDListFactor5()
 {
+	if ((RSP.PC[0] + 8) > RDRAMSize)
+		return;
+
 	// Lemmy's note: read first 64 bits of this dlist
 	RSP.F5DL[0] = _SHIFTR(*(u32*)&RDRAM[RSP.PC[0]], 0, 24);
 	RSP.PC[0] += 8;
 
-	static u32 vAddrToClear[7] = { 0x11C >> 2, 0x120 >> 2, 0x124 >> 2, 0x37C >> 2,
-		0x58C >> 2, 0x5B0 >> 2, 0x5B4 >> 2};
+	static const u32 vAddrToClear[9] = {
+		0x11C >> 2, 0x120 >> 2, 0x124 >> 2, 0x128 >> 2, 0x12C >> 2,
+		0x37C >> 2, 0x58C >> 2, 0x5B0 >> 2, 0x5B4 >> 2
+	};
 	u32 * pDmem32 = reinterpret_cast<u32*>(DMEM);
-	for (u32 i = 0; i < 7; ++i)
+	for (u32 i = 0; i < 9; ++i)
 		pDmem32[vAddrToClear[i]] = 0U;
+	pDmem32[0x158 >> 2] = 0xFFFFFFFFU;
+	pDmem32[0x15C >> 2] = 0xFFFFFFFFU;
+	pDmem32[0x5A8 >> 2] = 0xFFFFFFFFU;
+	*(DMEM + (0x58A ^ 3)) = 0U;
+	*(DMEM + (0x58B ^ 3)) = 0xFFU;
+	pDmem32[0xD40 >> 2] = 0xFFFFFFFFU;
 
 	while (!RSP.halt) {
 		if ((RSP.PC[RSP.PCi] + 8) > RDRAMSize) {
@@ -87,7 +98,9 @@ void _ProcessDListFactor5()
 		DebugMsg(DEBUG_LOW, "0x%08lX: CMD=0x%02lX W0=0x%08lX W1=0x%08lX\n", RSP.PC[RSP.PCi], _SHIFTR(RSP.w0, 24, 8), RSP.w0, RSP.w1);
 #endif
 
-		RSP.nextCmd = _SHIFTR(*(u32*)&RDRAM[RSP.PC[RSP.PCi] + 8], 24, 8);
+		RSP.nextCmd = ((RSP.PC[RSP.PCi] + 12) <= RDRAMSize)
+			? _SHIFTR(*(u32*)&RDRAM[RSP.PC[RSP.PCi] + 8], 24, 8)
+			: 0U;
 
 		GBI.cmd[RSP.cmd](RSP.w0, RSP.w1);
 		RSP.PC[RSP.PCi] += 8;
