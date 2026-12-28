@@ -138,7 +138,7 @@ void F3DSWRS_Mtx(u32 w0, u32 w1)
 {
 	const u32 param = _SHIFTR(w0, 16, 8);
 	if ((param & G_MTX_PROJECTION) != 0)
-		F3DSWRS_PerspMatrixAddress = _SHIFTR(w1, 0, 24);
+		F3DSWRS_PerspMatrixAddress = RSP_SegmentToPhysical(w1);
 	F3D_Mtx(w0, w1);
 }
 
@@ -1169,12 +1169,27 @@ void F3DSWRS_TexrectGen(u32 _w0, u32 _w1)
 
 	const u32 vtxIdx = ((_w0 >> 5) & 0x07F8) / 40;
 
-	const u32* params = (const u32*)&RDRAM[RSP.PC[RSP.PCi]];
-
+	const u32 cmdAddr = RSP.PC[RSP.PCi];
 	RSP.PC[RSP.PCi] += 16;
 
+	if ((cmdAddr + 24) > RDRAMSize ||
+		(F3DSWRS_ViewportAddress + 16) > RDRAMSize ||
+		(F3DSWRS_PerspMatrixAddress + 64) > RDRAMSize) {
+		return;
+	}
+
+	const u32* params = (const u32*)&RDRAM[cmdAddr];
+
 	const SPVertex & v = dwnd().getDrawer().getVertex(vtxIdx);
-	if (v.clip != 0)
+	if (v.w <= 0.0f)
+		return;
+	// Retail ov_2c checks guardband clip mask 0x4343 (+/-clipRatio*w in X/Y, +/-w in Z).
+	const f32 clipRatio = (gSP.clipRatio > 0) ? static_cast<f32>(gSP.clipRatio) : 2.0f;
+	const f32 scaledX = v.x * dwnd().getAdjustScale();
+	const f32 xyClip = clipRatio * v.w;
+	if (scaledX < -xyClip || scaledX > xyClip ||
+		v.y < -xyClip || v.y > xyClip ||
+		v.z < -v.w || v.z > v.w)
 		return;
 
 	const f32 screenX = v.x / v.w * gSP.viewport.vscale[0] + gSP.viewport.vtrans[0];
@@ -1201,11 +1216,13 @@ void F3DSWRS_TexrectGen(u32 _w0, u32 _w1)
 
 	const f32 ulx = screenX - offset_x_f;
 	const f32 lrx = screenX + offset_x_f;
-	if (lrx - ulx <= 0.0f)
-		return;
 	const f32 uly = screenY - offset_y_f;
 	const f32 lry = screenY + offset_y_f;
-	if (lry - uly <= 0.0f)
+	const f32 cl_ulx = std::max(0.0f, ulx);
+	const f32 cl_uly = std::max(0.0f, uly);
+	const f32 cl_lrx = std::max(0.0f, lrx);
+	const f32 cl_lry = std::max(0.0f, lry);
+	if (cl_lrx <= cl_ulx || cl_lry <= cl_uly)
 		return;
 
 	u32 param4X = params[4] & 0xFFFF0000;
@@ -1221,11 +1238,6 @@ void F3DSWRS_TexrectGen(u32 _w0, u32 _w1)
 	if (flip)
 		std::swap(offset_x_i, offset_y_i);
 
-	// Both offsets are the result of an integer division and can round down
-	// to zero. The lrx - ulx and lry - uly tests above happen to catch that
-	// for finite coordinates, but v.w may be zero, in which case screenX and
-	// screenY are infinite or NaN, both comparisons are false, and execution
-	// reaches the divisions below with a zero divisor.
 	if (offset_x_i == 0 || offset_y_i == 0) {
 		DebugMsg(DEBUG_NORMAL | DEBUG_ERROR,
 			"// F3DSWRS_TexrectGen: zero texrect extent, skipping\n");
@@ -1237,55 +1249,51 @@ void F3DSWRS_TexrectGen(u32 _w0, u32 _w1)
 	u16 E = 0, F = 0;
 
 	if ((_w0 & 2) != 0) {
-		dsdx_i = -dsdx_i;
-		E = _SHIFTR(params[4], 16, 16);;
+		dsdx_i = static_cast<u16>(-static_cast<s16>(dsdx_i));
+		E = _SHIFTR(params[4], 16, 16);
 	}
 
 	if ((_w0 & 4) != 0) {
-		dtdy_i = -dtdy_i;
-		F = _SHIFTR(params[4], 0, 16);;
+		dtdy_i = static_cast<u16>(-static_cast<s16>(dtdy_i));
+		F = _SHIFTR(params[4], 0, 16);
 	}
 
-	const f32 dsdx = _FIXED2FLOAT((s16)dsdx_i, 10);
-	const f32 dtdy = _FIXED2FLOAT((s16)dtdy_i, 10);
+	const s16 dsdx_s = static_cast<s16>(dsdx_i);
+	const s16 dtdy_s = static_cast<s16>(dtdy_i);
+	const f32 dsdx = _FIXED2FLOAT(dsdx_s, 10);
+	const f32 dtdy = _FIXED2FLOAT(dtdy_s, 10);
 
-	if (flip)
-		std::swap(dsdx_i, dtdy_i);
-
-	u16 S, T;
-
-	if (ulx > 0)  {
-		S = E + 0xFFF0;
-	} else {
-		const int ulx_i = int(ulx * 4.0f);
-		S = ((0 - (dsdx_i << 6) * ulx_i) << 3) + E + 0xFFF0;
-	}
-
-	if (uly > 0)  {
-		T = F + 0xFFF0;
-	} else {
-		const int uly_i = int(uly * 4.0f);
-		T = ((0 - (dtdy_i << 6) * uly_i) << 3) + F + 0xFFF0;
-	}
+	// Retail ov_2c:1ec0-1f74: shift S/T for negative ulx/uly (10.2 fixed-point),
+	// swapping ulx/uly (not dsdx/dtdy) when flip is set.
+	const s32 neg_ulx = (ulx < 0.0f) ? static_cast<s32>(ulx * 4.0f) : 0;
+	const s32 neg_uly = (uly < 0.0f) ? static_cast<s32>(uly * 4.0f) : 0;
+	const s32 off_s = static_cast<s32>(((-(static_cast<s64>(dsdx_s) << 6) * (flip ? neg_uly : neg_ulx)) >> 16) << 3);
+	const s32 off_t = static_cast<s32>(((-(static_cast<s64>(dtdy_s) << 6) * (flip ? neg_ulx : neg_uly)) >> 16) << 3);
+	const s16 S = static_cast<s16>(static_cast<s32>(E) + off_s - 16);
+	const s16 T = static_cast<s16>(static_cast<s32>(F) + off_t - 16);
 
 	gDP.primDepth.z = v.z / v.w * gSP.viewport.vscale[2] + gSP.viewport.vtrans[2];
 	gDP.primDepth.deltaZ = 0.0f;
 
 	const u32 primColor = params[1];
-	gDP.primColor.r = _FIXED2FLOATCOLOR(_SHIFTR(primColor, 24, 8), 8);
-	gDP.primColor.g = _FIXED2FLOATCOLOR(_SHIFTR(primColor, 16, 8), 8);
-	gDP.primColor.b = _FIXED2FLOATCOLOR(_SHIFTR(primColor,  8, 8), 8);
-	gDP.primColor.a = _FIXED2FLOATCOLOR(_SHIFTR(primColor,  0, 8), 8);
+	gDPSetPrimColor(0, 0,
+		_SHIFTR(primColor, 24, 8),
+		_SHIFTR(primColor, 16, 8),
+		_SHIFTR(primColor,  8, 8),
+		_SHIFTR(primColor,  0, 8));
 
 	if ((gSP.geometryMode & G_FOG) != 0) {
-		const u32 fogColor = (params[1] & 0xFFFFFF00) | u32(v.a*255.0f);
+		const f32 ndcZ = v.z / v.w;
+		const f32 fogF = std::min(1.0f, std::max(0.0f, ndcZ * gSP.fog.multiplierf + gSP.fog.offsetf));
+		const u32 fogA = static_cast<u32>(fogF * 255.0f);
+		const u32 fogColor = (params[2] & 0xFFFFFF00) | fogA;
 		gDPSetFogColor( _SHIFTR( fogColor, 24, 8 ),	// r
 		                _SHIFTR( fogColor, 16, 8 ),	// g
 		                _SHIFTR( fogColor,  8, 8 ),	// b
 		                _SHIFTR( fogColor,  0, 8 ) );	// a
 	}
 
-	gDPTextureRectangle(ulx, uly, lrx, lry, gSP.texture.tile, (s16)S, (s16)T, dsdx, dtdy, flip);
+	gDPTextureRectangle(cl_ulx, cl_uly, cl_lrx, cl_lry, gSP.texture.tile, S, T, dsdx, dtdy, flip);
 }
 
 void F3DSWRS_SetOtherMode_H_EX(u32 _w0, u32 _w1)
@@ -1332,6 +1340,9 @@ void F5Rogue_Init()
 	// Factor 5 ucodes have no front-face culling; bit 0x1000 is non-perspective UV mode.
 	G_CULL_FRONT = 0x80000000;
 	G_CULL_BOTH = G_CULL_FRONT | G_CULL_BACK;
+
+	F3DSWRS_ViewportAddress = 0;
+	F3DSWRS_PerspMatrixAddress = 0;
 
 	GBI.PCStackSize = 10;
 
