@@ -2286,22 +2286,25 @@ void F5INDI_MoveWord(u32 _w0, u32 _w1)
 static
 void F5INDI_SetOtherMode(u32 w0, u32 w1)
 {
-	//u32 mask = (s32)0x80000000 >> _SHIFTR(w0, 0, 5); // unspecified behaviour
-	u32 mask = static_cast<u32>(s32(0x80000000) / (1 << _SHIFTR(w0, 0, 5)));
-	mask >>= _SHIFTR(w0, 8, 5);
+	const u32 count = _SHIFTR(w0, 0, 5);
+	const u32 shift = _SHIFTR(w0, 8, 5);
+	u32 mask = (count == 31) ? 0xFFFFFFFFU : (0xFFFFFFFFU << (31 - count));
+	mask >>= shift;
 
 	const u32 A0 = _SHIFTR(w0, 16, 3);
 	if (A0 == 0) {
 		gDP.otherMode.h = (gDP.otherMode.h&(~mask)) | w1;
 		if (mask & 0x00300000)  // cycle type
 			gDP.changed |= CHANGED_CYCLETYPE;
+		if (mask & 0x00003000)  // texture filter
+			gDP.changed |= CHANGED_TILE;
 	} else if (A0 == 4) {
 		gDP.otherMode.l = (gDP.otherMode.l&(~mask)) | w1;
 
 		if (mask & 0x00000003)  // alpha compare
 			gDP.changed |= CHANGED_ALPHACOMPARE;
 
-		if (mask & 0xFFFFFFF8)  // rendermode / blender bits
+		if (mask & 0xFFFFFFFC)  // depth source & rendermode / blender bits
 			gDP.changed |= CHANGED_RENDERMODE;
 	}
 }

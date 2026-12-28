@@ -1296,16 +1296,30 @@ void F3DSWRS_SetOtherMode_H_EX(u32 _w0, u32 _w1)
 {
 	DebugMsg(DEBUG_NORMAL, "F3DSWRS_SetOtherMode_H_EX (0x%08x, 0x%08x)\n", _w0, _w1);
 	RSP.PC[RSP.PCi] += 8;
-	gDP.otherMode.h &= *(u32*)&RDRAM[RSP.PC[RSP.PCi]];
-	gDP.otherMode.h |= _w1;
+	if ((RSP.PC[RSP.PCi] + 4) > RDRAMSize)
+		return;
+	const u32 mask = *(u32*)&RDRAM[RSP.PC[RSP.PCi]];
+	gDP.otherMode.h = (gDP.otherMode.h & mask) | _w1;
+	const u32 changed = ~mask;
+	if (changed & 0x00300000)  // cycle type
+		gDP.changed |= CHANGED_CYCLETYPE;
+	if (changed & 0x00003000)  // texture filter
+		gDP.changed |= CHANGED_TILE;
 }
 
 void F3DSWRS_SetOtherMode_L_EX(u32 _w0, u32 _w1)
 {
 	DebugMsg(DEBUG_NORMAL, "F3DSWRS_SetOtherMode_L_EX (0x%08x, 0x%08x)\n", _w0, _w1);
 	RSP.PC[RSP.PCi] += 8;
-	gDP.otherMode.l &= *(u32*)&RDRAM[RSP.PC[RSP.PCi]];
-	gDP.otherMode.l |= _w1;
+	if ((RSP.PC[RSP.PCi] + 4) > RDRAMSize)
+		return;
+	const u32 mask = *(u32*)&RDRAM[RSP.PC[RSP.PCi]];
+	gDP.otherMode.l = (gDP.otherMode.l & mask) | _w1;
+	const u32 changed = ~mask;
+	if (changed & 0x00000003)  // alpha compare
+		gDP.changed |= CHANGED_ALPHACOMPARE;
+	if (changed & 0xFFFFFFFC)  // depth source & rendermode / blender bits
+		gDP.changed |= CHANGED_RENDERMODE;
 }
 
 void F5Rogue_Init()

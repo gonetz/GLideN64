@@ -2329,7 +2329,7 @@ void gSPSetOtherMode_L(u32 _length, u32 _shift, u32 _data)
 	if (mask & 0x00000003)  // alpha compare
 		gDP.changed |= CHANGED_ALPHACOMPARE;
 
-	if (mask & 0xFFFFFFF8)  // rendermode / blender bits
+	if (mask & 0xFFFFFFFC)  // depth source & rendermode / blender bits
 		gDP.changed |= CHANGED_RENDERMODE;
 
 	DebugMsg(DEBUG_NORMAL, "gSPSetOtherMode_L");
