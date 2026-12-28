@@ -92,9 +92,14 @@ void F5INDI_LoadSTMatrix()
 static
 void F5INDI_DMA_Direct(u32 _w0, u32 _w1)
 {
-	u32 * pSrc = CAST_RDRAM(u32*, _SHIFTR(_w1, 0, 24));
-	u32 * pDst = CAST_DMEM(u32*, _SHIFTR(_w0, 8, 12));
-	const u32 count = (_SHIFTR(_w0, 0, 8) + 1) >> 2;
+	const u32 srcAddr = _SHIFTR(_w1, 0, 24);
+	const u32 dstAddr = _SHIFTR(_w0, 8, 12);
+	const u32 bytes = ((_SHIFTR(_w0, 0, 8) | 7U) + 1U);
+	if (srcAddr + bytes > RDRAMSize || dstAddr + bytes > 0x1000U)
+		return;
+	const u32 * pSrc = CAST_RDRAM(const u32*, srcAddr);
+	u32 * pDst = CAST_DMEM(u32*, dstAddr);
+	const u32 count = bytes >> 2;
 	for (u32 i = 0; i < count; ++i) {
 		pDst[i] = pSrc[i];
 	}
@@ -442,7 +447,9 @@ static
 void F5INDI_RebuildAndAdjustColors(u32 _w0, u32 _w1)
 {
 	const u32 addr = _SHIFTR(_w0, 8, 12);
-	const u32 count = std::min(_SHIFTR(_w1, 24, 8), (0x588 - addr) >> 2);
+	if (addr >= 0x588)
+		return;
+	const u32 count = std::min(_SHIFTR(_w1, 24, 7), (0x588 - addr) >> 2);
 	const u16* data = CAST_DMEM(const u16*, addr);
 	std::vector<u32> vres(count);
 	for (u32 i = 0; i < count; ++i) {
@@ -458,25 +465,39 @@ void F5INDI_RebuildAndAdjustColors(u32 _w0, u32 _w1)
 static
 const SWVertex * F5INDI_LoadVtx(u32 _w0, u32 _w1, std::vector<SWVertex> & _vres)
 {
-	const u32 count = _SHIFTR(_w1, 24, 8);
+	const u32 count = _SHIFTR(_w1, 24, 7);
 	const u32 dmem_addr = _SHIFTR(_w0, 8, 12);
 	const u16* dmem_data = CAST_DMEM(const u16*, dmem_addr);
-	const u32 base_addr = *CAST_DMEM(const u32*, 0x154);
+	const u32 base_addr = *CAST_DMEM(const u32*, 0x154) & 0x00FFFFFFU;
 	u32 * pres = reinterpret_cast<u32*>(_vres.data());
+	std::vector<u32> rawWords(count * 2, 0U);
 	const u16* v0_data = CAST_DMEM(const u16*, 0x128);
 	const u16 X0 = v0_data[0x0 ^ 1];
 	const u16 Y0 = v0_data[0x1 ^ 1];
 	const u16 Z0 = v0_data[0x2 ^ 1];
 	for (u32 i = 0; i < count; ++i) {
-		const u32 rdram_addr = dmem_data[i ^ 1] * 6 + base_addr;
-		const u16* rdram_data = CAST_RDRAM(const u16*, (rdram_addr & 0x00FFFFF8));
-		const u32 shift = (rdram_addr & 7) >> 1;
-		const u16 X = rdram_data[(shift + 0) ^ 1] + X0;
-		const u16 Y = rdram_data[(shift + 1) ^ 1] + Y0;
-		const u16 Z = rdram_data[(shift + 2) ^ 1] + Z0;
-		*pres++ = (X << 16) | Y;
-		*pres++ = Z << 16;
+		const u32 rdram_addr = (dmem_data[i ^ 1] * 6U + base_addr) & 0x00FFFFFFU;
+		const u32 aligned_addr = rdram_addr & 0x00FFFFF8U;
+		const u32 shift = (rdram_addr & 7U) >> 1;
+		u16 rawX = 0, rawY = 0, rawZ = 0;
+		if (aligned_addr + ((shift + 3U) * 2U) <= RDRAMSize) {
+			const u16* rdram_data = CAST_RDRAM(const u16*, aligned_addr);
+			rawX = rdram_data[(shift + 0) ^ 1];
+			rawY = rdram_data[(shift + 1) ^ 1];
+			rawZ = rdram_data[(shift + 2) ^ 1];
+		}
+		rawWords[i * 2 + 0] = (static_cast<u32>(rawX) << 16) | rawY;
+		rawWords[i * 2 + 1] = static_cast<u32>(rawZ) << 16;
+		const u16 X = rawX + X0;
+		const u16 Y = rawY + Y0;
+		const u16 Z = rawZ + Z0;
+		*pres++ = (static_cast<u32>(X) << 16) | Y;
+		*pres++ = static_cast<u32>(Z) << 16;
 	}
+	// Retail ov_2d writes unpacked raw XYZ vertices back into DMEM[dmem_addr]
+	// for subsequent 2-bone skinning (0x05:18), point lighting, and CalcST.
+	if (dmem_addr + count * 8U <= 0x1000U)
+		memcpy(DMEM + dmem_addr, rawWords.data(), count * 8U);
 	return _vres.data();
 }
 
