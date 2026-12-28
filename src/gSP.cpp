@@ -1587,7 +1587,8 @@ void gSPF3DAMVertex(u32 a, u32 n, u32 v0)
 template <u32 VNUM>
 u32 gSPLoadSWVertexData(const SWVertex *orgVtx, SPVertex * spVtx, u32 vi, u32 n)
 {
-	const u32 end = n - (n%VNUM);
+	const u32 count = n - vi;
+	const u32 end = vi + count - (count % VNUM);
 	for (; vi < end; vi += VNUM) {
 		for(u32 j = 0; j < VNUM; ++j) {
 			SPVertex & vtx = spVtx[vi+j];
