@@ -139,6 +139,29 @@ void F5INDI_DMA_Segmented(u32 _w0, u32 _w1)
 	*FD4 = T0;
 }
 
+static inline
+u32 F5INDI_CalcPointLightAtten(u32 lightPosAddr, u32 vtxDmemAddr, u32 attenWord)
+{
+	if (lightPosAddr + 8U > 0x1000U || vtxDmemAddr + 8U > 0x1000U)
+		return 0U;
+
+	const u32 * V1 = CAST_DMEM(const u32*, lightPosAddr);
+	const s32 X1 = static_cast<s16>(_SHIFTR(V1[0], 16, 16));
+	const s32 Y1 = static_cast<s16>(_SHIFTR(V1[0], 0, 16));
+	const s32 Z1 = static_cast<s16>(_SHIFTR(V1[1], 16, 16));
+
+	const u32 * V = CAST_DMEM(const u32*, vtxDmemAddr);
+	const s32 dx = std::max(-32768, std::min(32767, static_cast<s32>(static_cast<s16>(_SHIFTR(V[0], 16, 16))) - X1));
+	const s32 dy = std::max(-32768, std::min(32767, static_cast<s32>(static_cast<s16>(_SHIFTR(V[0], 0, 16))) - Y1));
+	const s32 dz = std::max(-32768, std::min(32767, static_cast<s32>(static_cast<s16>(_SHIFTR(V[1], 16, 16))) - Z1));
+
+	const u64 dist2 = static_cast<u64>(static_cast<s64>(dx) * dx + static_cast<s64>(dy) * dy + static_cast<s64>(dz) * dz);
+	const u64 T = 0xFFFF000000000000ULL | (static_cast<u64>(attenWord) << 16);
+	const u64 K = dist2 * T;
+	const u32 P = static_cast<u32>(K >> 32);
+	return ((P & 0xFFFF0000U) == 0xFFFF0000U) ? (P & 0xFFFFU) : 0U;
+}
+
 static
 void F5INDI_Lighting_Overlay1(u32 _w0, u32 _w1)
 {
@@ -203,41 +226,20 @@ void F5INDI_Lighting_Overlay1(u32 _w0, u32 _w1)
 				}
 				vtxAddrPos >>= 2;
 				for (u32 j = 0; j < 2; ++j) {
-					const u32 * V = CAST_DMEM(const u32*, vtxAddr[j]);
-					s16 X1 = (s16)_SHIFTR(*V, 16, 16);
-					s16 Y1 = (s16)_SHIFTR(*V, 0, 16);
-					++V;
-					s16 Z1 = (s16)_SHIFTR(*V, 16, 16);
-
 					const u32 addr = 0x170 + offsetAddr[offsetAddrIdx ^ 3];
 					if (addr >= 0x1000 && showErrorMessage) {
 						dwnd().getDrawer().showMessage("Wrong data address detected!!! Please report to developers.\n", Milliseconds(5000));
 						showErrorMessage = false;
 					}
-					V = CAST_DMEM(const u32*, (addr&0x0FFC));
 					offsetAddrIdx++;
-					s16 X = (s16)_SHIFTR(*V, 16, 16);
-					s16 Y = (s16)_SHIFTR(*V, 0, 16);
-					++V;
-					s16 Z = (s16)_SHIFTR(*V, 16, 16);
-					X -= X1;
-					Y -= Y1;
-					Z -= Z1;
 
-					u64 T = *CAST_DMEM(const u32*, lightAddr + 4);
-					T = 0xFFFF000000000000 | (T << 16);
-					u64 K = (X * X + Y * Y + Z * Z) * T;
-					u32 P = K >> 32;
-					u32 P1 = 0;
-					if ((P & 0xFFFF0000) == 0xFFFF0000)
-						P1 = P & 0xFFFF;
+					const u32 P1 = F5INDI_CalcPointLightAtten(vtxAddr[j], addr & 0x0FFC, *CAST_DMEM(const u32*, lightAddr + 4));
+					const u32 * V = CAST_DMEM(const u32*, lightAddr);
 
-					V = CAST_DMEM(const u32*, lightAddr);
-
-					u32 D = (_SHIFTR(*V, 24, 8) * P1) >> 16;
-					u32 E = (_SHIFTR(*V, 16, 8) * P1) >> 16;
-					u32 F = (_SHIFTR(*V, 8, 8) * P1) >> 16;
-					u32 J = (_SHIFTR(factors[j], 0, 8) * data[0x3 ^ 3]) >> 8;
+					const u32 D = (_SHIFTR(*V, 24, 8) * P1) >> 16;
+					const u32 E = (_SHIFTR(*V, 16, 8) * P1) >> 16;
+					const u32 F = (_SHIFTR(*V, 8, 8) * P1) >> 16;
+					const u32 J = (_SHIFTR(factors[j], 0, 8) * data[0x3 ^ 3]) >> 8;
 
 					if (*light == 4) {
 						*dst = J;
@@ -249,16 +251,16 @@ void F5INDI_Lighting_Overlay1(u32 _w0, u32 _w1)
 						*dst = std::min(*dst + D, 0xFFU);
 						dst++;
 					} else {
-						D += (_SHIFTR(factors[j], 24, 8) * data[0x0 ^ 3]) >> 8;
-						E += (_SHIFTR(factors[j], 16, 8) * data[0x1 ^ 3]) >> 8;
-						F += (_SHIFTR(factors[j], 8, 8) * data[0x2 ^ 3]) >> 8;
+						const u32 addR = (D * data[0x0 ^ 3] * _SHIFTR(factors[j], 24, 8) + 0x8000U) >> 16;
+						const u32 addG = (E * data[0x1 ^ 3] * _SHIFTR(factors[j], 16, 8) + 0x8000U) >> 16;
+						const u32 addB = (F * data[0x2 ^ 3] * _SHIFTR(factors[j],  8, 8) + 0x8000U) >> 16;
 						*dst = J;
 						dst++;
-						*dst = std::min(F >> 1, 0xFFU);
+						*dst = std::min(*dst + addB, 0xFFU);
 						dst++;
-						*dst = std::min(E >> 1, 0xFFU);
+						*dst = std::min(*dst + addG, 0xFFU);
 						dst++;
-						*dst = std::min(D >> 1, 0xFFU);
+						*dst = std::min(*dst + addR, 0xFFU);
 						dst++;
 					}
 					data += 4;
@@ -357,7 +359,7 @@ void F5INDI_Lighting_Overlay2(u32 _w0, u32 _w1)
 					s16 Z = (s16)_SHIFTR(V, 16, 16);
 
 					V = *CAST_DMEM(const u32*, factor2Addr);
-					u32 I = (u32)(((X * char(_SHIFTR(V, 24, 8)) + Y * char(_SHIFTR(V, 16, 8)) + Z * char(_SHIFTR(V, 8, 8))) >> 8) & 0xFFFF);
+					u32 I = (u32)(((X * static_cast<s8>(_SHIFTR(V, 24, 8)) + Y * static_cast<s8>(_SHIFTR(V, 16, 8)) + Z * static_cast<s8>(_SHIFTR(V, 8, 8))) >> 8) & 0xFFFF);
 					if ((I & 0x8000) != 0)
 						I = 0;
 					V = *CAST_DMEM(const u32*, lightAddr);
@@ -387,29 +389,9 @@ void F5INDI_Lighting_Overlay2(u32 _w0, u32 _w1)
 			u32 vtxAddr[2] = { lightAddr - 0x10, lightAddr - 0x10 };
 			for (u32 i = 0; i < count; ++i) {
 				for (u32 j = 0; j < 2; ++j) {
-					const u32 * V = CAST_DMEM(const u32*, vtxAddr[j]);
-					s16 X1 = (s16)_SHIFTR(*V, 16, 16);
-					s16 Y1 = (s16)_SHIFTR(*V, 0, 16);
-					++V;
-					s16 Z1 = (s16)_SHIFTR(*V, 16, 16);
-
-					u32 offset = *CAST_DMEM(const u32*, offsetAddr + j * 4);
-					V = CAST_DMEM(const u32*, 0x170 + _SHIFTR(offset, 0, 8));
-					s16 X = (s16)_SHIFTR(*V, 16, 16);
-					s16 Y = (s16)_SHIFTR(*V, 0, 16);
-					++V;
-					s16 Z = (s16)_SHIFTR(*V, 16, 16);
-					X -= X1;
-					Y -= Y1;
-					Z -= Z1;
-
-					u64 T = *CAST_DMEM(const u32*, lightAddr + 4);
-					T = 0xFFFF000000000000 | (T << 16);
-					u64 K = (X * X + Y * Y + Z * Z) * T;
-					u32 P = static_cast<u32>(K >> 32);
-					u32 P1 = 0;
-					if ((P & 0xFFFF0000) == 0xFFFF0000)
-						P1 = P & 0xFFFF;
+					const u32 offset = *CAST_DMEM(const u32*, offsetAddr + j * 4);
+					const u32 vtxDmemAddr = (0x170 + _SHIFTR(offset, 0, 8)) & 0x0FFC;
+					const u32 P1 = F5INDI_CalcPointLightAtten(vtxAddr[j], vtxDmemAddr, *CAST_DMEM(const u32*, lightAddr + 4));
 
 					const u8* factor = DMEM + 0x158 + j * 4;
 					dst[0] = (data[0] * factor[0]) >> 8;
