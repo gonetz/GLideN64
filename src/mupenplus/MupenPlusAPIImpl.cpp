@@ -134,8 +134,10 @@ m64p_error PluginAPI::PluginShutdown()
 	renderCallback = nullptr;
 	CoreDebugCallback = nullptr;
 	CoreDebugCallbackContext = nullptr;
+#ifndef M64P_GLIDENUI
 	g_configVideoGeneral = nullptr;
 	g_configVideoGliden64 = nullptr;
+#endif // M64P_GLIDENUI
 	rdram_size = nullptr;
 	return M64ERR_SUCCESS;
 }
