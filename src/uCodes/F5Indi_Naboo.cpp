@@ -893,56 +893,66 @@ void F5INDI_GenVertices(u32 _w0, u32 _w1)
 
 void F5INDI_GenParticlesVertices()
 {
-	static const u32 dpc_clock0 = static_cast<u32>(time(NULL));
+	static u32 particleClock = 0x13579BDFU;
+	++particleClock;
 	const u32* params = CAST_RDRAM(const u32*, RSP.PC[RSP.PCi]);
-	*CAST_DMEM(u64*, 0xC10) = *CAST_RDRAM(const u64*, _SHIFTR(params[3], 0, 24));
+	const u32 stateAddr = _SHIFTR(params[3], 0, 24);
+	const u32 vtxRDRAMAddr = _SHIFTR(params[2], 0, 24);
+	const u32 lightRDRAMAddr = _SHIFTR(params[1], 8, 24);
+	if (stateAddr + 8U > RDRAMSize || vtxRDRAMAddr + 256U > RDRAMSize)
+		return;
+
+	*CAST_DMEM(u64*, 0xC10) = *CAST_RDRAM(const u64*, stateAddr);
 	const u32 L = *CAST_DMEM(const u32*, 0xC10);
 	if (L == 0)
 		return;
-	u32 U = L;
-	memcpy(DMEM + 0x170, RDRAM + _SHIFTR(params[2], 0, 24), 256);
+	memcpy(DMEM + 0x170, RDRAM + vtxRDRAMAddr, 256);
 	const u32 corrector = _SHIFTR(params[0], 0, 16);
 	const u32 M = _SHIFTR(params[5], 0, 16);
-	u32 vtxAddr = 0x170;
-	u32 lightAddr = 0xB00;
-	u32 factorAddr = 0x380;
-	u32 colorAddr = 0x480;
-	u32 count = 0;
 	u32 Q = 0;
-	while (U != 0) {
+	for (u32 count = 0; count < 32; ++count) {
+		// Retail ov_27:1de0-1de8 skips inactive particle slots.
+		if (((L >> count) & 1U) == 0)
+			continue;
+
+		const u32 vtxAddr = 0x170 + count * 8;
+		const u32 lightAddr = 0xB00 + count * 8;
+		const u32 factorAddr = 0x380 + count * 8;
+		const u32 colorAddr = 0x480 + count * 8;
 		SWVertex * vertex = CAST_DMEM(SWVertex*, vtxAddr);
 		u16* light = CAST_DMEM(u16*, lightAddr);
 		u16 F = (((light[0x0 ^ 1] << 12) + light[0x1 ^ 1] * corrector) << 4) >> 16;
 		bool endCycle = false;
 		if ((M & 0x2000) == 0) {
 			// Step 2
-			s16 F1;
+			s32 F1;
+			u32 guard = 0;
 			do {
 				F = (((light[0x0 ^ 1] << 12) + light[0x1 ^ 1] * corrector) << 4) >> 16;
-				F1 = F + 0xF000;
+				F1 = static_cast<s32>(static_cast<s16>(F)) - 0x1000;
 				if (F1 < 0) {
 					light[0x0 ^ 1] = F;
 					if ((M & 0x40) != 0)
-						vertex->flag = (((F >> 4)&0xFC) << 8) | (vertex->flag & 0xFF);
+						vertex->flag = (((F >> 4) & 0xFC) << 8) | (vertex->flag & 0xFF);
 					if ((M & 0x20) != 0)
 						vertex->flag = ((F >> 4) & 0xFC) | (vertex->flag & 0xFF00);
 				} else {
 					light[0x0 ^ 1] = 0U;
 					if ((M & 0x4000) != 0) {
-						//const u32 dpc_clock = *REG.DPC_CLOCK;
-						const u32 dpc_clock = static_cast<u32>(time(NULL)) - dpc_clock0;
+						// Retail ov_27:1e34-1e54: cumulative shifts (0, >>3, >>9) + lane-3 offset.
+						const u32 dpc_clock = particleClock * 1664525U + count * 1013904223U + guard * 2654435761U;
 						const u32* V = CAST_DMEM(const u32*, 0xC18);
-						vertex->x = (dpc_clock        & _SHIFTR(V[0], 16, 16)) + _SHIFTR(V[2], 16, 16);
-						vertex->y = ((dpc_clock >> 3) & _SHIFTR(V[0],  0, 16)) + _SHIFTR(V[2],  0, 16);
-						vertex->z = ((dpc_clock >> 6) & _SHIFTR(V[1], 16, 16)) + _SHIFTR(V[3], 16, 16);
-						vertex->flag &= _SHIFTR(V[1], 0, 16);
+						vertex->x = static_cast<s16>((dpc_clock        & _SHIFTR(V[0], 16, 16)) + _SHIFTR(V[2], 16, 16));
+						vertex->y = static_cast<s16>(((dpc_clock >> 3) & _SHIFTR(V[0],  0, 16)) + _SHIFTR(V[2],  0, 16));
+						vertex->z = static_cast<s16>(((dpc_clock >> 9) & _SHIFTR(V[1], 16, 16)) + _SHIFTR(V[3], 16, 16));
+						vertex->flag = static_cast<u16>((vertex->flag & _SHIFTR(V[1], 0, 16)) + _SHIFTR(V[3], 0, 16));
 					} else {
-						Q |= 1 << count;
+						Q |= 1U << count;
 						endCycle = true;
 						break;
 					}
 				}
-			} while (F1 >= 0);
+			} while (F1 >= 0 && ++guard < 8);
 		}
 		if (!endCycle) {
 			// Step 3
@@ -959,10 +969,12 @@ void F5INDI_GenParticlesVertices()
 						offset = _SHIFTR(p, 24, 8) << 3;
 					}
 				}
-				const u32* factor = CAST_DMEM(const u32*, 0x380 + offset);
-				X += static_cast<s16>(_SHIFTR(factor[0], 16, 16)) * corrector;
-				Y += static_cast<s16>(_SHIFTR(factor[0], 0, 16)) * corrector;
-				Z += static_cast<s16>(_SHIFTR(factor[1], 16, 16)) * corrector;
+				if (0x380 + offset + 8U <= 0x1000U) {
+					const u32* factor = CAST_DMEM(const u32*, 0x380 + offset);
+					X += static_cast<s16>(_SHIFTR(factor[0], 16, 16)) * corrector;
+					Y += static_cast<s16>(_SHIFTR(factor[0], 0, 16)) * corrector;
+					Z += static_cast<s16>(_SHIFTR(factor[1], 16, 16)) * corrector;
+				}
 			}
 			// Step 4
 			if ((M & 0x1C00) != 0) {
@@ -975,49 +987,52 @@ void F5INDI_GenParticlesVertices()
 						offset = _SHIFTR(p, 16, 8) << 3;
 					}
 				}
-				const u32* factor = CAST_DMEM(const u32*, 0x480 + offset);
-				X += static_cast<s16>(_SHIFTR(factor[0], 16, 16)) * corrector;
-				Y += static_cast<s16>(_SHIFTR(factor[0], 0, 16)) * corrector;
-				Z += static_cast<s16>(_SHIFTR(factor[1], 16, 16)) * corrector;
+				if (0x480 + offset + 8U <= 0x1000U) {
+					const u32* factor = CAST_DMEM(const u32*, 0x480 + offset);
+					X += static_cast<s16>(_SHIFTR(factor[0], 16, 16)) * corrector;
+					Y += static_cast<s16>(_SHIFTR(factor[0], 0, 16)) * corrector;
+					Z += static_cast<s16>(_SHIFTR(factor[1], 16, 16)) * corrector;
+				}
 			}
 			// Step 5
 			X = (X << 4) >> 16;
 			Y = (Y << 4) >> 16;
 			Z = (Z << 4) >> 16;
-			vertex->x = X;
-			vertex->y = Y;
-			vertex->z = Z;
+			vertex->x = static_cast<s16>(X);
+			vertex->y = static_cast<s16>(Y);
+			vertex->z = static_cast<s16>(Z);
 			if ((M & 0x0008) != 0) {
 				const u32* V = CAST_DMEM(const u32*, 0xC00);
-				if (vertex->x < static_cast<s16>(_SHIFTR(V[0], 16, 16)))
-					vertex->x += static_cast<s16>(_SHIFTR(V[2], 16, 16));
-				if (vertex->x > static_cast<s16>(_SHIFTR(V[0], 16, 16)) + static_cast<s16>(_SHIFTR(V[2], 16, 16)))
-					vertex->x -= static_cast<s16>(_SHIFTR(V[2], 16, 16));
+				const s16 bx = static_cast<s16>(_SHIFTR(V[0], 16, 16));
+				const s16 by = static_cast<s16>(_SHIFTR(V[0],  0, 16));
+				const s16 bz = static_cast<s16>(_SHIFTR(V[1], 16, 16));
+				const s16 sx = static_cast<s16>(_SHIFTR(V[2], 16, 16));
+				const s16 sy = static_cast<s16>(_SHIFTR(V[2],  0, 16));
+				const s16 sz = static_cast<s16>(_SHIFTR(V[3], 16, 16));
+				if (vertex->x < bx)
+					vertex->x = static_cast<s16>(vertex->x + sx);
+				else if (vertex->x >= bx + sx)
+					vertex->x = static_cast<s16>(vertex->x - sx);
 
-				if (vertex->y < static_cast<s16>(_SHIFTR(V[0], 0, 16)))
-					vertex->y += static_cast<s16>(_SHIFTR(V[2], 0, 16));
-				if (vertex->y > static_cast<s16>(_SHIFTR(V[0], 0, 16)) + static_cast<s16>(_SHIFTR(V[2], 0, 16)))
-					vertex->y -= static_cast<s16>(_SHIFTR(V[2], 0, 16));
+				if (vertex->y < by)
+					vertex->y = static_cast<s16>(vertex->y + sy);
+				else if (vertex->y >= by + sy)
+					vertex->y = static_cast<s16>(vertex->y - sy);
 
-				if (vertex->z < static_cast<s16>(_SHIFTR(V[1], 16, 16)))
-					vertex->z += static_cast<s16>(_SHIFTR(V[3], 16, 16));
-				if (vertex->z > static_cast<s16>(_SHIFTR(V[1], 16, 16)) + static_cast<s16>(_SHIFTR(V[3], 16, 16)))
-					vertex->z -= static_cast<s16>(_SHIFTR(V[3], 16, 16));
+				if (vertex->z < bz)
+					vertex->z = static_cast<s16>(vertex->z + sz);
+				else if (vertex->z >= bz + sz)
+					vertex->z = static_cast<s16>(vertex->z - sz);
 			}
 		}
-		vtxAddr += 8;
-		lightAddr += 8;
-		factorAddr += 8;
-		colorAddr += 8;
-		U >>= 1;
-		count++;
 	}
 
-	memcpy(RDRAM + _SHIFTR(params[2], 0, 24), DMEM + 0x170, 256);
+	memcpy(RDRAM + vtxRDRAMAddr, DMEM + 0x170, 256);
 
 	if ((M & 0x04) == 0) {
-		*CAST_RDRAM(u32*, _SHIFTR(params[3], 0, 24)) = L & (~Q);
-		memcpy(RDRAM + _SHIFTR(params[1], 8, 24), DMEM + 0xB00, count * 8);
+		*CAST_RDRAM(u32*, stateAddr) = L & (~Q);
+		if (lightRDRAMAddr + 256U <= RDRAMSize)
+			memcpy(RDRAM + lightRDRAMAddr, DMEM + 0xB00, 256);
 	}
 }
 
