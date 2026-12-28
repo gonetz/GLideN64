@@ -1134,11 +1134,7 @@ void F3DSWRS_Tri(u32 _w0, u32 _w1)
 		_addVertices(vert2, drawer);
 	}
 	if (RSP.nextCmd != G_TRI1 && RSP.nextCmd != G_TRI2) {
-		const u32 geometryMode = gSP.geometryMode;
-		if ((gSP.geometryMode & G_CULL_BOTH) == G_CULL_BOTH)
-			gSP.geometryMode &= ~(G_CULL_FRONT);
 		drawer.drawDMATriangles(drawer.getDMAVerticesCount());
-		gSP.geometryMode = geometryMode;
 	}
 	RSP.PC[RSP.PCi] += 8;
 }
@@ -1322,11 +1318,20 @@ void F3DSWRS_SetOtherMode_L_EX(u32 _w0, u32 _w1)
 		gDP.changed |= CHANGED_RENDERMODE;
 }
 
+static
+void F3DSWRS_SetGeometryMode(u32 w0, u32 w1)
+{
+	gSPSetGeometryMode(w1 & 0x3FFFFFFF);
+}
+
 void F5Rogue_Init()
 {
 	gSPSetupFunctions();
 	// Set GeometryMode flags
 	GBI_InitFlags( F3D );
+	// Factor 5 ucodes have no front-face culling; bit 0x1000 is non-perspective UV mode.
+	G_CULL_FRONT = 0x80000000;
+	G_CULL_BOTH = G_CULL_FRONT | G_CULL_BACK;
 
 	GBI.PCStackSize = 10;
 
@@ -1349,7 +1354,7 @@ void F5Rogue_Init()
 	GBI_SetGBI( G_SETOTHERMODE_H,		F3D_SETOTHERMODE_H,			F3D_SetOtherMode_H );
 	GBI_SetGBI( G_SETOTHERMODE_L,		F3D_SETOTHERMODE_L,			F3D_SetOtherMode_L );
 	GBI_SetGBI( G_ENDDL,				F3DSWRS_ENDDL,				F3DSWRS_EndDisplayList );
-	GBI_SetGBI( G_SETGEOMETRYMODE,		F3D_SETGEOMETRYMODE,		F3D_SetGeometryMode );
+	GBI_SetGBI( G_SETGEOMETRYMODE,		F3D_SETGEOMETRYMODE,		F3DSWRS_SetGeometryMode );
 	GBI_SetGBI( G_CLEARGEOMETRYMODE,	F3D_CLEARGEOMETRYMODE,		F3D_ClearGeometryMode );
 	GBI_SetGBI( G_JUMPSWDL,				F3DSWRS_JUMPSWDL,			F3DSWRS_JumpSWDL );
 	GBI_SetGBI( G_TRI2,					F3DSWRS_TRI2,				F3DSWRS_Tri );

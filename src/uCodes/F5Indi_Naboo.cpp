@@ -808,16 +808,7 @@ void F5INDI_Tri(u32 _w0, u32 _w1)
 
 	RSP.nextCmd = _SHIFTR(params[8], 24, 8);
 	if (RSP.nextCmd != G_TRI1 && RSP.nextCmd != G_TRI2) {
-		const u32 geometryMode = gSP.geometryMode;
-		if (useTex) {
-			if ((gSP.geometryMode & G_CULL_BOTH) == G_CULL_BOTH)
-				gSP.geometryMode &= ~(G_CULL_FRONT);
-		} else {
-			// culling not used for polygons without textures.
-			gSP.geometryMode &= ~(G_CULL_BOTH);
-		}
 		drawer.drawDMATriangles(drawer.getDMAVerticesCount());
-		gSP.geometryMode = geometryMode;
 	}
 
 	if (useTex)
@@ -2319,6 +2310,12 @@ void F5INDI_SetOtherMode_Conditional(u32 w0, u32 w1)
 }
 
 static
+void F5INDI_SetGeometryMode(u32 w0, u32 w1)
+{
+	gSPSetGeometryMode(w1 & 0x3FFFFFFF);
+}
+
+static
 void F5INDI_ClearGeometryMode(u32 w0, u32 w1)
 {
 	gSPClearGeometryMode(~w1);
@@ -2341,6 +2338,9 @@ void F5Indi_Naboo_Init()
 	// Set GeometryMode flags
 	GBI_InitFlags(F3D);
 	G_SHADING_SMOOTH = G_SHADE;
+	// Factor 5 ucodes have no front-face culling; bit 0x1000 is non-perspective UV mode.
+	G_CULL_FRONT = 0x80000000;
+	G_CULL_BOTH = G_CULL_FRONT | G_CULL_BACK;
 
 	GBI.PCStackSize = 10;
 
@@ -2353,7 +2353,7 @@ void F5Indi_Naboo_Init()
 	GBI_SetGBI(G_RESERVED2,				F5INDI_BRANCHDL,			F5INDI_BranchDList);
 	GBI_SetGBI(G_TRI2,					F5INDI_TRI2,				F5INDI_Tri);
 	GBI_SetGBI(G_JUMPDL,				F5INDI_JUMPDL,				F5INDI_JumpDL);
-	GBI_SetGBI(G_SETGEOMETRYMODE,		F3D_SETGEOMETRYMODE,		F3D_SetGeometryMode);
+	GBI_SetGBI(G_SETGEOMETRYMODE,		F3D_SETGEOMETRYMODE,		F5INDI_SetGeometryMode);
 	GBI_SetGBI(G_CLEARGEOMETRYMODE,		F3D_CLEARGEOMETRYMODE,		F5INDI_ClearGeometryMode);
 	GBI_SetGBI(G_ENDDL,					F5INDI_ENDDL,				F5INDI_EndDisplayList);
 	GBI_SetGBI(G_SETOTHERMODE_L,		F5INDI_SETOTHERMODE_C,		F5INDI_SetOtherMode_Conditional);
