@@ -1586,20 +1586,23 @@ void F5Naboo_PrepareAndDrawTriangle(const u32 _vert[3], GraphicsDrawer & _drawer
 
 	F5INDI_DoSubDList();
 
-	gDPInfo::OtherMode curOtherMode;
-	curOtherMode._u64 = gDP.otherMode._u64;
-	curOtherMode.h = 0xEF000000 | (curOtherMode.h & 0x00FFFFFF);
+	// Snapshot the RSP's clean DMEM[0x120..0x127] OtherMode shadow (retail ov_12:1c30, 1c54)
+	// rather than gDP.otherMode, which may have been temporarily switched to 0xE60/0xE70.
+	const u32 baseH = 0xEF000000U | (*CAST_DMEM(const u32*, 0x120) & 0x00FFFFFFU);
+	const u32 baseL = *CAST_DMEM(const u32*, 0x124);
 	u32 * pOtherMode = CAST_DMEM(u32*, 0xE50);
-	pOtherMode[0] = curOtherMode.h;
-	pOtherMode[1] = curOtherMode.l;
-	const u32 E = curOtherMode.h & 0xFFCFFFFF;
+	pOtherMode[0] = baseH;
+	pOtherMode[1] = baseL;
+	const u32 E = baseH & 0xFFCFFFFFU;
 
 	*CAST_DMEM(u32*, 0xE70) = E;
-	const u32 F = E | 0x00100000;
+	const u32 F = E | 0x00100000U;
 	*CAST_DMEM(u32*, 0xE60) = F;
 	const u8 G = *(DMEM + (0x101 ^ 3));
 	if (G != 0) {
 		doCommands(0xE50 + G);
+	} else if (gDP.otherMode.h != (baseH & 0x00FFFFFFU) || gDP.otherMode.l != baseL) {
+		gDPSetOtherMode(baseH & 0x00FFFFFFU, baseL);
 	}
 	_drawer.drawDMATriangles(_drawer.getDMAVerticesCount());
 }
@@ -2413,22 +2416,32 @@ void F5INDI_SetOtherMode(u32 w0, u32 w1)
 	u32 mask = (count == 31) ? 0xFFFFFFFFU : (0xFFFFFFFFU << (31 - count));
 	mask >>= shift;
 
+	// Retail RSP mirrors OtherMode in DMEM[0x120..0x127] and emits both words on 0xBA/0xB9.
+	// Temporary 0xE60/0xE70 terrain/water mode switches bypass DMEM[0x120..0x127].
+	u32 & dmemH = *CAST_DMEM(u32*, 0x120);
+	u32 & dmemL = *CAST_DMEM(u32*, 0x124);
 	const u32 A0 = _SHIFTR(w0, 16, 3);
 	if (A0 == 0) {
-		gDP.otherMode.h = (gDP.otherMode.h&(~mask)) | w1;
-		if (mask & 0x00300000)  // cycle type
-			gDP.changed |= CHANGED_CYCLETYPE;
-		if (mask & 0x00003000)  // texture filter
-			gDP.changed |= CHANGED_TILE;
+		dmemH = (dmemH & (~mask)) | w1;
 	} else if (A0 == 4) {
-		gDP.otherMode.l = (gDP.otherMode.l&(~mask)) | w1;
-
-		if (mask & 0x00000003)  // alpha compare
-			gDP.changed |= CHANGED_ALPHACOMPARE;
-
-		if (mask & 0xFFFFFFFC)  // depth source & rendermode / blender bits
-			gDP.changed |= CHANGED_RENDERMODE;
+		dmemL = (dmemL & (~mask)) | w1;
+	} else {
+		return;
 	}
+
+	const u32 diffH = gDP.otherMode.h ^ dmemH;
+	const u32 diffL = gDP.otherMode.l ^ dmemL;
+	gDP.otherMode.h = dmemH;
+	gDP.otherMode.l = dmemL;
+
+	if ((A0 == 0 && (mask & 0x00300000U)) || (diffH & 0x00300000U))  // cycle type
+		gDP.changed |= CHANGED_CYCLETYPE;
+	if ((A0 == 0 && (mask & 0x00003000U)) || (diffH & 0x00003000U))  // texture filter
+		gDP.changed |= CHANGED_TILE;
+	if ((A0 == 4 && (mask & 0x00000003U)) || (diffL & 0x00000003U))  // alpha compare
+		gDP.changed |= CHANGED_ALPHACOMPARE;
+	if ((A0 == 4 && (mask & 0xFFFFFFFCU)) || (diffL & 0xFFFFFFFCU))  // depth source & rendermode / blender bits
+		gDP.changed |= CHANGED_RENDERMODE;
 }
 
 static
