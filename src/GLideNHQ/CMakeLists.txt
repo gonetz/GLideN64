@@ -105,12 +105,13 @@ if( GLIDEN64_BUILD_TYPE STREQUAL "Debug")
       osald
     )
   elseif(ANDROID)
-      target_link_libraries(GLideNHQ PRIVATE
-              ${ANDROID_LIB_PATH}/libs/${BUILD_VARIANT}/${ANDROID_ABI}/libpng.a
-              ${ANDROID_LIB_PATH}/libs/${BUILD_VARIANT}/${ANDROID_ABI}/libzstd.a
+      find_package(ndk-libs REQUIRED CONFIG)
+      target_link_libraries(GLideNHQd PRIVATE
+              ndk-libs::png
+              ndk-libs::zstd
               z
               dl
-              osal
+              osald
               )
   else(MINGW OR BCMHOST OR APPLE OR USE_SYSTEM_LIBS)
     target_link_libraries(GLideNHQd PRIVATE
@@ -147,9 +148,10 @@ else( GLIDEN64_BUILD_TYPE STREQUAL "Debug")
       osal
     )
   elseif(ANDROID)
+    find_package(ndk-libs REQUIRED CONFIG)
     target_link_libraries(GLideNHQ PRIVATE
-      ${ANDROID_LIB_PATH}/libs/${BUILD_VARIANT}/${ANDROID_ABI}/libpng.a
-      ${ANDROID_LIB_PATH}/libs/${BUILD_VARIANT}/${ANDROID_ABI}/libzstd.a
+      ndk-libs::png
+      ndk-libs::zstd
       z
       dl
       osal

@@ -13,6 +13,9 @@ namespace opengl {
 
 GraphicBufferWrapper::GraphicBufferWrapper() {
 	m_private = false;
+	m_privateGraphicBuffer = nullptr;
+	m_publicGraphicBuffer = nullptr;
+	m_stride = 0;
 
 	if (!isSupportAvailable()) {
 		return;
@@ -22,8 +25,6 @@ GraphicBufferWrapper::GraphicBufferWrapper() {
 		m_private = true;
 		m_privateGraphicBuffer = new GraphicBuffer();
 	}
-
-	m_stride = 0;
 }
 
 GraphicBufferWrapper::~GraphicBufferWrapper() {
@@ -66,16 +67,18 @@ int GraphicBufferWrapper::lock(uint64_t usage, void **out_virtual_address) {
 }
 
 void GraphicBufferWrapper::release() {
-	if (!m_private) {
+	if (!m_private && m_publicGraphicBuffer != nullptr) {
 		AndroidHardwareBufferCompat::GetInstance().Release(m_publicGraphicBuffer);
+		m_publicGraphicBuffer = nullptr;
 	}
 }
 
 void GraphicBufferWrapper::unlock() {
 
 	if (m_private) {
-		m_privateGraphicBuffer->unlock();
-	} else {
+		if (m_privateGraphicBuffer != nullptr)
+			m_privateGraphicBuffer->unlock();
+	} else if (m_publicGraphicBuffer != nullptr) {
 		AndroidHardwareBufferCompat::GetInstance().Unlock(m_publicGraphicBuffer, nullptr);
 	}
 

@@ -406,43 +406,22 @@ endif(ANDROID)
 
 if(NOT NO_OSD)
   if(ANDROID)
-    set( FREETYPE_INCLUDE_DIRS "${ANDROID_LIB_PATH}/freetype/include" )
-  elseif(UNIX OR BCMHOST)
-    set( FREETYPE_INCLUDE_DIRS "/usr/include/freetype2/" )
-  else(UNIX OR BCMHOST)
-    set( ENV{FREETYPE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../../freetype )
-  endif(ANDROID)
-
-  if(ANDROID)
-      add_library( ANDROID_FREETYPE
-              SHARED
-              IMPORTED )
-
-      if( GLIDEN64_BUILD_TYPE STREQUAL "Debug")
-          set( BUILD_VARIANT "debug" )
-      else()
-          set( BUILD_VARIANT "release" )
-      endif()
-
-      set_target_properties( # Specifies the target library.
-              ANDROID_FREETYPE
-
-              # Specifies the parameter you want to define.
-              PROPERTIES IMPORTED_LOCATION
-
-              # Provides the path to the library you want to import.
-              ${ANDROID_LIB_PATH}/libs/${BUILD_VARIANT}/${ANDROID_ABI}/libfreetype.so)
-      set(FREETYPE_LIBRARIES ANDROID_FREETYPE)
+    find_package(ndk-libs REQUIRED CONFIG)
+    set(FREETYPE_LIBRARIES ndk-libs::freetype z)
   else(ANDROID)
-      FIND_PACKAGE( Freetype REQUIRED )
-      # presume a qt build linked to freetype
-      # will be used with mingw
-      if (NOT MUPENPLUSAPI AND MINGW)
-        set(FREETYPE_LIBRARIES "")
-      endif()
+    if(UNIX OR BCMHOST)
+      set( FREETYPE_INCLUDE_DIRS "/usr/include/freetype2/" )
+    else(UNIX OR BCMHOST)
+      set( ENV{FREETYPE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/../../freetype )
+    endif(UNIX OR BCMHOST)
+    FIND_PACKAGE( Freetype REQUIRED )
+    # presume a qt build linked to freetype
+    # will be used with mingw
+    if (NOT MUPENPLUSAPI AND MINGW)
+      set(FREETYPE_LIBRARIES "")
+    endif()
+    include_directories( ${FREETYPE_INCLUDE_DIRS} )
   endif(ANDROID)
-
-  include_directories( ${FREETYPE_INCLUDE_DIRS} )
 else()
   list(REMOVE_ITEM GLideN64_SOURCES
     TextDrawer.cpp

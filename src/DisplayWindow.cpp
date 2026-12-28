@@ -10,6 +10,12 @@
 
 bool DisplayWindow::start()
 {
+	m_bResizeWindow = false;
+	m_bToggleFullscreen = false;
+	m_bCaptureScreen = false;
+	m_resizeWidth = 0;
+	m_resizeHeight = 0;
+
 	if (!_start())
 		return false;
 
@@ -36,6 +42,11 @@ void DisplayWindow::stop()
 	m_drawer._destroyData();
 	gfxContext.destroy();
 	_stop();
+	m_bResizeWindow = false;
+	m_bToggleFullscreen = false;
+	m_bCaptureScreen = false;
+	m_resizeWidth = 0;
+	m_resizeHeight = 0;
 }
 
 void DisplayWindow::restart()

@@ -44,6 +44,8 @@ DepthBufferToRDRAM & DepthBufferToRDRAM::get()
 
 void DepthBufferToRDRAM::init()
 {
+	m_frameCount = -1;
+	m_pCurFrameBuffer = nullptr;
 	// Generate and initialize Pixel Buffer Objects
 	m_pbuf.reset(gfxContext.createPixelReadBuffer(DEPTH_TEX_WIDTH * DEPTH_TEX_HEIGHT * sizeof(float)));
 	if (!m_pbuf)
@@ -127,6 +129,8 @@ void DepthBufferToRDRAM::init()
 }
 
 void DepthBufferToRDRAM::destroy() {
+	m_frameCount = -1;
+	m_pCurFrameBuffer = nullptr;
 	if (!m_pbuf)
 		return;
 

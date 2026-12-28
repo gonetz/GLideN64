@@ -2,6 +2,7 @@
 #include "../PluginAPI.h"
 #include "../GLideN64.h"
 #include "../Config.h"
+#include "../TextureFilterHandler.h"
 #include <DisplayWindow.h>
 
 #ifdef OS_WINDOWS
@@ -129,6 +130,15 @@ m64p_error PluginAPI::PluginShutdown()
 	delete m_pRspThread;
 	m_pRspThread = nullptr;
 #endif
+	TFH.shutdown();
+	renderCallback = nullptr;
+	CoreDebugCallback = nullptr;
+	CoreDebugCallbackContext = nullptr;
+#ifndef M64P_GLIDENUI
+	g_configVideoGeneral = nullptr;
+	g_configVideoGliden64 = nullptr;
+#endif // M64P_GLIDENUI
+	rdram_size = nullptr;
 	return M64ERR_SUCCESS;
 }
 

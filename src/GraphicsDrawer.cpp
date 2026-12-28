@@ -1699,21 +1699,30 @@ void GraphicsDrawer::drawOSD()
 	}
 
 
-	for (const std::string & m : m_osdMessages) {
-		_drawOSD(m.c_str(), x, y);
+	{
+		std::lock_guard<std::mutex> lock(m_osdMutex);
+		for (const std::string & m : m_osdMessages) {
+			_drawOSD(m.c_str(), x, y);
+		}
 	}
 }
 
 void GraphicsDrawer::showMessage(std::string _message, Milliseconds _interval)
 {
-	m_osdMessages.emplace_back(_message);
-	std::thread t(&GraphicsDrawer::_removeOSDMessage, this, std::prev(m_osdMessages.end()), _interval);
+	OSDMessages::iterator iter;
+	{
+		std::lock_guard<std::mutex> lock(m_osdMutex);
+		m_osdMessages.emplace_back(_message);
+		iter = std::prev(m_osdMessages.end());
+	}
+	std::thread t(&GraphicsDrawer::_removeOSDMessage, this, iter, _interval);
 	t.detach();
 }
 
 void GraphicsDrawer::_removeOSDMessage(OSDMessages::iterator _iter, Milliseconds _interval)
 {
 	std::this_thread::sleep_for(_interval);
+	std::lock_guard<std::mutex> lock(m_osdMutex);
 	m_osdMessages.erase(_iter);
 }
 
@@ -2018,7 +2027,12 @@ void GraphicsDrawer::_initData()
 	for (auto vtx : triangles.vertices)
 		vtx.w = 1.0f;
 	triangles.num = 0;
+	triangles.maxElement = 0;
 	m_dmaVerticesNum = 0;
+	m_modifyVertices = 0u;
+	m_bFlatColors = false;
+	m_bBGMode = false;
+	m_depthCopyMode = BgDepthCopyMode::eNone;
 }
 
 void GraphicsDrawer::_destroyData()
