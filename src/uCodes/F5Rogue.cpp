@@ -1185,10 +1185,11 @@ void _addVertices(const u32 _vert[3], GraphicsDrawer & _drawer)
 	if (_drawer.isClipped(_vert[0], _vert[1], _vert[2]))
 		return;
 
-	SPVertex & vtx0 = _drawer.getVertex(_vert[(((RSP.w1 >> 24) & 3) % 3)]);
+	// Retail gspF5Rogue always flat-shades using vertex 0 (_vert[0]).
+	const SPVertex & vtx0 = _drawer.getVertex(_vert[0]);
 
 	for (u32 i = 0; i < 3; ++i) {
-		SPVertex & vtx = _drawer.getVertex(_vert[i]);
+		SPVertex vtx = _drawer.getVertex(_vert[i]);
 
 		if ((gSP.geometryMode & G_SHADE) == 0) {
 			// Prim shading
