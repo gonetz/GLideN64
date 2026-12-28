@@ -18,6 +18,7 @@
 #include "Config.h"
 #include "Combiner.h"
 #include "FrameBuffer.h"
+#include "VI.h"
 #include "DisplayWindow.h"
 #include "Debugger.h"
 
@@ -1065,11 +1066,39 @@ u32 F5INDI_TexrectGenVertexMask(u32 _mask, u32 _limAddr, u32 _vtxAddr)
 	return _mask;
 }
 
-#ifdef F5INDI_PARTICLE_OPT
+static bool s_particleBatchActive = false;
+
 static
-void F5INDI_AddParticle(f32 _ulx, f32 _uly, f32 _lrx, f32 _lry, s16 _s0, s16 _t0, f32 _dsdx, f32 _dtdy)
+bool F5INDI_CanBatchParticles()
 {
-	const f32 Z = (gDP.otherMode.depthSource == G_ZS_PRIM) ? gDP.primDepth.z : 0.0f;
+	if (gDP.otherMode.cycleType > G_CYC_2CYCLE)
+		return false;
+	if (gDP.otherMode.depthSource != G_ZS_PRIM && gDP.otherMode.depthCompare != 0)
+		return false;
+	// Do not remap PRIMITIVE -> SHADE if the combiner already uses SHADE,
+	// or if the blender reads shade alpha (mux value 2).
+	if (gDP.otherMode.c1_m1b == 2 || gDP.otherMode.c2_m1b == 2)
+		return false;
+	const gDPCombine & c = gDP.combine;
+	if (c.saRGB0 == G_CCMUX_SHADE || c.sbRGB0 == G_CCMUX_SHADE ||
+		c.mRGB0  == G_CCMUX_SHADE || c.aRGB0  == G_CCMUX_SHADE ||
+		c.saRGB1 == G_CCMUX_SHADE || c.sbRGB1 == G_CCMUX_SHADE ||
+		c.mRGB1  == G_CCMUX_SHADE || c.aRGB1  == G_CCMUX_SHADE ||
+		c.saA0   == G_ACMUX_SHADE || c.sbA0   == G_ACMUX_SHADE ||
+		c.mA0    == G_ACMUX_SHADE || c.aA0    == G_ACMUX_SHADE ||
+		c.saA1   == G_ACMUX_SHADE || c.sbA1   == G_ACMUX_SHADE ||
+		c.mA1    == G_ACMUX_SHADE || c.aA1    == G_ACMUX_SHADE)
+		return false;
+	return true;
+}
+
+static
+void F5INDI_AddParticle(f32 _ulx, f32 _uly, f32 _lrx, f32 _lry, f32 _ndcZ, s16 _s0, s16 _t0, f32 _dsdx, f32 _dtdy, f32 _r, f32 _g, f32 _b, f32 _a)
+{
+	if (_lry - _uly < 1.0f)
+		_lry = ceilf(_lry);
+
+	const f32 Z = (gDP.otherMode.depthSource == G_ZS_PRIM) ? _ndcZ : 0.0f;
 	const f32 W = 1.0f;
 
 	const f32 offsetX = (_lrx - _ulx) * _dsdx;
@@ -1079,7 +1108,19 @@ void F5INDI_AddParticle(f32 _ulx, f32 _uly, f32 _lrx, f32 _lry, s16 _s0, s16 _t0
 	const f32 ult = _FIXED2FLOAT(_t0, 5);
 	const f32 lrt = ult + offsetY;
 
-	GraphicsDrawer & drawer = dwnd().getDrawer();
+	f32 x0 = _ulx;
+	f32 x1 = _lrx;
+	DisplayWindow & wnd = dwnd();
+	if (wnd.isAdjustScreen() &&
+		(gDP.colorImage.width > VI.width * 98 / 100) &&
+		(static_cast<u32>(_lrx - _ulx) < VI.width * 9 / 10)) {
+		const f32 scale = wnd.getAdjustScale();
+		const f32 offsetx = static_cast<f32>(gDP.colorImage.width) * (1.0f - scale) / 2.0f;
+		x0 = x0 * scale + offsetx;
+		x1 = x1 * scale + offsetx;
+	}
+
+	GraphicsDrawer & drawer = wnd.getDrawer();
 	auto setupVertex = [&](f32 _x, f32 _y, f32 _s, f32 _t)
 	{
 		SPVertex & vtx = drawer.getCurrentDMAVertex();
@@ -1089,63 +1130,112 @@ void F5INDI_AddParticle(f32 _ulx, f32 _uly, f32 _lrx, f32 _lry, s16 _s0, s16 _t0
 		vtx.w = W;
 		vtx.s = _s;
 		vtx.t = _t;
-		vtx.r = gDP.primColor.r;
-		vtx.g = gDP.primColor.g;
-		vtx.b = gDP.primColor.b;
-		vtx.a = gDP.primColor.a;
+		vtx.r = _r;
+		vtx.g = _g;
+		vtx.b = _b;
+		vtx.a = _a;
+		vtx.HWLight = 0;
 	};
 
-	setupVertex(_ulx, _uly, uls, ult);
-	setupVertex(_lrx, _uly, lrs, ult);
-	setupVertex(_ulx, _lry, uls, lrt);
-	setupVertex(_lrx, _uly, lrs, ult);
-	setupVertex(_ulx, _lry, uls, lrt);
-	setupVertex(_lrx, _lry, lrs, lrt);
+	setupVertex(x0, _uly, uls, ult);
+	setupVertex(x1, _uly, lrs, ult);
+	setupVertex(x0, _lry, uls, lrt);
+	setupVertex(x1, _uly, lrs, ult);
+	setupVertex(x0, _lry, uls, lrt);
+	setupVertex(x1, _lry, lrs, lrt);
 }
 
 static
-void F5INDI_DrawParticle()
+void F5INDI_FlushParticles(bool _force)
 {
-	const u32* pNextCmd = CAST_RDRAM(const u32*, RSP.PC[RSP.PCi] + 40);
-	if (_SHIFTR(pNextCmd[0], 24, 8) != F5INDI_GEOMETRY_GEN ||
-		_SHIFTR(pNextCmd[1], 0, 8) != 0x24)	{
-		// Replace combiner to use vertex color instead of PRIMITIVE
-		const gDPCombine curCombine = gDP.combine;
-		if (gDP.combine.mRGB0 == G_CCMUX_PRIMITIVE)
-			gDP.combine.mRGB0 = G_CCMUX_SHADE;
-		if (gDP.combine.mA0 == G_ACMUX_PRIMITIVE)
-			gDP.combine.mA0 = G_ACMUX_SHADE;
-		if (gDP.combine.mRGB1 == G_CCMUX_PRIMITIVE)
-			gDP.combine.mRGB1 = G_CCMUX_SHADE;
-		if (gDP.combine.mA1 == G_ACMUX_PRIMITIVE)
-			gDP.combine.mA1 = G_ACMUX_SHADE;
-		const u32 othermodeL = gDP.otherMode.l;
-		gDP.otherMode.depthSource = G_ZS_PIXEL;
-		// Replace blending mode
-		gDP.otherMode.l = 0x00550000 | (gDP.otherMode.l & 0xFFFF);
-		const u32 geometryMode = gSP.geometryMode;
-		gSP.geometryMode |= G_ZBUFFER;
-		gSP.geometryMode &= ~G_FOG;
-		CombinerInfo::get().setCombine(gDP.combine.mux);
-		const u32 enableLegacyBlending = config.generalEmulation.enableLegacyBlending;
-		config.generalEmulation.enableLegacyBlending = 1;
-		gDP.changed |= CHANGED_COMBINE | CHANGED_RENDERMODE;
-		GraphicsDrawer & drawer = dwnd().getDrawer();
-		drawer.drawScreenSpaceTriangle(drawer.getDMAVerticesCount(), graphics::drawmode::TRIANGLES);
-		gDP.combine = curCombine;
-		gDP.otherMode.l = othermodeL;
-		gSP.geometryMode = geometryMode;
-		config.generalEmulation.enableLegacyBlending = enableLegacyBlending;
-		gDP.changed |= CHANGED_COMBINE | CHANGED_RENDERMODE;
+	GraphicsDrawer & drawer = dwnd().getDrawer();
+	const u32 numVtx = drawer.getDMAVerticesCount();
+	if (!s_particleBatchActive || numVtx == 0) {
+		s_particleBatchActive = false;
+		return;
 	}
+
+	if (!_force && numVtx < 6U * 512U && (RSP.PC[RSP.PCi] + 48U) <= RDRAMSize) {
+		const u32* pNextCmd = CAST_RDRAM(const u32*, RSP.PC[RSP.PCi] + 40);
+		if (_SHIFTR(pNextCmd[0], 24, 8) == F5INDI_GEOMETRY_GEN &&
+			_SHIFTR(pNextCmd[1], 0, 8) == 0x24)
+			return;
+	}
+
+	s_particleBatchActive = false;
+
+	// Replace PRIMITIVE inputs with SHADE so each particle uses its vertex color.
+	const gDPCombine curCombine = gDP.combine;
+	if (gDP.combine.saRGB0 == G_CCMUX_PRIMITIVE) gDP.combine.saRGB0 = G_CCMUX_SHADE;
+	if (gDP.combine.sbRGB0 == G_CCMUX_PRIMITIVE) gDP.combine.sbRGB0 = G_CCMUX_SHADE;
+	if (gDP.combine.mRGB0  == G_CCMUX_PRIMITIVE) gDP.combine.mRGB0  = G_CCMUX_SHADE;
+	if (gDP.combine.aRGB0  == G_CCMUX_PRIMITIVE) gDP.combine.aRGB0  = G_CCMUX_SHADE;
+	if (gDP.combine.saRGB1 == G_CCMUX_PRIMITIVE) gDP.combine.saRGB1 = G_CCMUX_SHADE;
+	if (gDP.combine.sbRGB1 == G_CCMUX_PRIMITIVE) gDP.combine.sbRGB1 = G_CCMUX_SHADE;
+	if (gDP.combine.mRGB1  == G_CCMUX_PRIMITIVE) gDP.combine.mRGB1  = G_CCMUX_SHADE;
+	if (gDP.combine.aRGB1  == G_CCMUX_PRIMITIVE) gDP.combine.aRGB1  = G_CCMUX_SHADE;
+	if (gDP.combine.saA0   == G_ACMUX_PRIMITIVE) gDP.combine.saA0   = G_ACMUX_SHADE;
+	if (gDP.combine.sbA0   == G_ACMUX_PRIMITIVE) gDP.combine.sbA0   = G_ACMUX_SHADE;
+	if (gDP.combine.mA0    == G_ACMUX_PRIMITIVE) gDP.combine.mA0    = G_ACMUX_SHADE;
+	if (gDP.combine.aA0    == G_ACMUX_PRIMITIVE) gDP.combine.aA0    = G_ACMUX_SHADE;
+	if (gDP.combine.saA1   == G_ACMUX_PRIMITIVE) gDP.combine.saA1   = G_ACMUX_SHADE;
+	if (gDP.combine.sbA1   == G_ACMUX_PRIMITIVE) gDP.combine.sbA1   = G_ACMUX_SHADE;
+	if (gDP.combine.mA1    == G_ACMUX_PRIMITIVE) gDP.combine.mA1    = G_ACMUX_SHADE;
+	if (gDP.combine.aA1    == G_ACMUX_PRIMITIVE) gDP.combine.aA1    = G_ACMUX_SHADE;
+
+	const u32 curOtherModeL = gDP.otherMode.l;
+	const bool wasPrimDepth = (gDP.otherMode.depthSource == G_ZS_PRIM);
+	gDP.otherMode.depthSource = G_ZS_PIXEL;
+
+	const u32 curGeometryMode = gSP.geometryMode;
+	gSP.geometryMode |= G_SHADE | G_SHADING_SMOOTH;
+	if (wasPrimDepth)
+		gSP.geometryMode |= G_ZBUFFER;
+	gSP.geometryMode &= ~(G_FOG | G_LIGHTING);
+
+	gDPTile *curTile0 = gSP.textureTile[0];
+	gDPTile *curTile1 = gSP.textureTile[1];
+	gSP.textureTile[0] = &gDP.tiles[0];
+	gSP.textureTile[1] = &gDP.tiles[1];
+
+	const f32 curScaleS = gSP.texture.scales;
+	const f32 curScaleT = gSP.texture.scalet;
+	const u32 curTexOn = gSP.texture.on;
+	gSP.texture.scales = 1.0f;
+	gSP.texture.scalet = 1.0f;
+	gSP.texture.on = 1;
+
+	CombinerInfo::get().setCombine(gDP.combine.mux);
+	gDP.changed |= CHANGED_COMBINE | CHANGED_RENDERMODE | CHANGED_TILE;
+	gSP.changed |= CHANGED_TEXTURE;
+
+	drawer.drawScreenSpaceTriangle(numVtx, graphics::drawmode::TRIANGLES);
+
+	gDP.combine = curCombine;
+	gDP.otherMode.l = curOtherModeL;
+	gSP.geometryMode = curGeometryMode;
+	gSP.textureTile[0] = curTile0;
+	gSP.textureTile[1] = curTile1;
+	gSP.texture.scales = curScaleS;
+	gSP.texture.scalet = curScaleT;
+	gSP.texture.on = curTexOn;
+	CombinerInfo::get().setCombine(gDP.combine.mux);
+	gDP.changed |= CHANGED_COMBINE | CHANGED_RENDERMODE | CHANGED_TILE;
+	gSP.changed |= CHANGED_TEXTURE;
 }
-#endif //F5INDI_PARTICLE_OPT
 
 static
 void F5INDI_TexrectGen()
 {
-	const u32* params = CAST_RDRAM(const u32*, RSP.PC[RSP.PCi]);
+	const bool canBatch = F5INDI_CanBatchParticles();
 	GraphicsDrawer & drawer = dwnd().getDrawer();
+	if (!canBatch && s_particleBatchActive) {
+		F5INDI_FlushParticles(true);
+	} else if (canBatch && !s_particleBatchActive && drawer.getDMAVerticesCount() > 0) {
+		drawer.drawDMATriangles(drawer.getDMAVerticesCount());
+	}
+
+	const u32* params = CAST_RDRAM(const u32*, RSP.PC[RSP.PCi]);
 //	const u32 perspNorm = *CAST_DMEM(const u32*, 0x14C);
 	const u32 vp = *CAST_DMEM(const u32*, 0x130);
 	const u32 vpx = _SHIFTR(vp, 17, 15);
@@ -1261,31 +1351,37 @@ void F5INDI_TexrectGen()
 			const f32 dsdx = _FIXED2FLOAT(dsdx_s, 10);
 			const f32 dtdy = _FIXED2FLOAT(dtdy_s, 10);
 
-			gDP.primDepth.z = v.z / v.w * gSP.viewport.vscale[2] + gSP.viewport.vtrans[2];
+			const f32 ndcZ = v.z / v.w;
+			gDP.primDepth.z = ndcZ * gSP.viewport.vscale[2] + gSP.viewport.vtrans[2];
 			gDP.primDepth.deltaZ = 0.0f;
 			DebugMsg(DEBUG_NORMAL, "SetPrimDepth( %f, %f );\n", gDP.primDepth.z, gDP.primDepth.deltaZ);
 
 			const u32 primColor = *CAST_DMEM(const u32*, 0x380 + _SHIFTR(vertex[i].flag, 0, 8));
-			gDPSetPrimColor(0, 0,
-				(_SHIFTR(primColor, 24, 8) * _SHIFTR(colorScale, 24, 8)) >> 8,
-				(_SHIFTR(primColor, 16, 8) * _SHIFTR(colorScale, 16, 8)) >> 8,
-				(_SHIFTR(primColor,  8, 8) * _SHIFTR(colorScale,  8, 8)) >> 8,
-				(_SHIFTR(primColor,  0, 8) * _SHIFTR(colorScale,  0, 8)) >> 8);
-			DebugMsg(DEBUG_NORMAL, "SetPrimColor( %f, %f, %f, %f )\n",
-			         gDP.primColor.r, gDP.primColor.g, gDP.primColor.b, gDP.primColor.a);
+			const u32 pr = (_SHIFTR(primColor, 24, 8) * _SHIFTR(colorScale, 24, 8)) >> 8;
+			const u32 pg = (_SHIFTR(primColor, 16, 8) * _SHIFTR(colorScale, 16, 8)) >> 8;
+			const u32 pb = (_SHIFTR(primColor,  8, 8) * _SHIFTR(colorScale,  8, 8)) >> 8;
+			const u32 pa = (_SHIFTR(primColor,  0, 8) * _SHIFTR(colorScale,  0, 8)) >> 8;
 
-#ifdef F5INDI_PARTICLE_OPT
-			F5INDI_AddParticle(cl_ulx, cl_uly, cl_lrx, cl_lry, S, T, dsdx, dtdy);
-#else
-			gDPTextureRectangle(cl_ulx, cl_uly, cl_lrx, cl_lry, 0, S, T, dsdx, dtdy, false);
-#endif
+			if (canBatch) {
+				s_particleBatchActive = true;
+				F5INDI_AddParticle(cl_ulx, cl_uly, cl_lrx, cl_lry, ndcZ, S, T, dsdx, dtdy,
+					_FIXED2FLOATCOLOR(pr, 8),
+					_FIXED2FLOATCOLOR(pg, 8),
+					_FIXED2FLOATCOLOR(pb, 8),
+					_FIXED2FLOATCOLOR(pa, 8));
+			} else {
+				gDPSetPrimColor(0, 0, pr, pg, pb, pa);
+				DebugMsg(DEBUG_NORMAL, "SetPrimColor( %f, %f, %f, %f )\n",
+				         gDP.primColor.r, gDP.primColor.g, gDP.primColor.b, gDP.primColor.a);
+				gDPTextureRectangle(cl_ulx, cl_uly, cl_lrx, cl_lry, 0, S, T, dsdx, dtdy, false);
+			}
 		}
 		vtxAddr += 0x100;
 	}
 
-#ifdef F5INDI_PARTICLE_OPT
-	F5INDI_DrawParticle();
-#endif
+	if (canBatch) {
+		F5INDI_FlushParticles(false);
+	}
 }
 
 static
@@ -2315,6 +2411,8 @@ void F5INDI_GeometryGen(u32 _w0, u32 _w1)
 		F5INDI_GenVertices(_w0, _w1);
 		break;
 	case 0x24:
+		if (s_particleBatchActive && _SHIFTR(*CAST_DMEM(const u32*, 0x58C), 0, 24) != 0)
+			F5INDI_FlushParticles(true);
 		F5INDI_DoSubDList();
 		F5INDI_TexrectGen();
 		RSP.PC[RSP.PCi] += 32;
@@ -2479,6 +2577,7 @@ void F5INDI_Texture(u32 w0, u32 w1)
 void F5Indi_Naboo_Init()
 {
 	srand((unsigned int)time(NULL));
+	s_particleBatchActive = false;
 
 	gSPSetupFunctions();
 	// Set GeometryMode flags
