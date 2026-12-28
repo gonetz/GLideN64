@@ -133,8 +133,17 @@ TexrectDrawer::iRect TexrectDrawer::_getiRect(u32 w0, u32 w1) const
 
 #define COMPARE_COORDS(a, b) std::abs(a - b) <= 4
 
+static bool _isFactor5GeneratedTexrect()
+{
+	const u32 ucode = GBI.getMicrocodeType();
+	return (ucode == F5Rogue || ucode == F5Indi_Naboo) &&
+		(RSP.cmd != G_TEXRECT && RSP.cmd != G_TEXRECTFLIP);
+}
+
 bool TexrectDrawer::_lookAhead(bool _checkCoordinates) const
 {
+	if (_isFactor5GeneratedTexrect())
+		return false;
 	if (config.graphics2D.enableNativeResTexrects != Config::NativeResTexrectsMode::ntOptimized)
 		return true;
 	if (RSP.LLE)
@@ -489,6 +498,8 @@ bool TexrectDrawer::isEmpty() const
 
 bool TexrectDrawer::canContinue() const
 {
+	if (_isFactor5GeneratedTexrect())
+		return false;
 	return (m_numRects != 0 &&
 			m_otherMode == gDP.otherMode._u64 &&
 			m_mux == gDP.combine.mux &&
