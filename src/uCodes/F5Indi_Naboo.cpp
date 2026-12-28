@@ -58,12 +58,12 @@ IndiData & getIndiData()
 
 struct NabooData {
 	u16 AA;
-	s16 BB;
+	u16 BB;
 	s16 EE;
 	s16 HH;
 	u8 DD;
-	u8 CC;
-	u8 TT;
+	s8 CC;
+	s8 TT;
 	u8 pad;
 };
 
@@ -1616,6 +1616,8 @@ void F5Naboo_DrawPolygons()
 	if (cmd == 0xBE) {
 		// Step 1
 		data.HH = _SHIFTR(params[0], 0, 16);
+		// Retail ov_12:1b0c writes tileMode back to DMEM[0xDB8] for subsequent strips.
+		CAST_DMEM(u16*, 0xDB8)[0x0 ^ 1] = static_cast<u16>(data.HH);
 
 		// Step 2
 		u32 GG = data.EE - data.DD;
@@ -1636,11 +1638,14 @@ void F5Naboo_DrawPolygons()
 		const u32 v3 = (VtxAddr3 - 0x600) / 40;
 		const u32 v4 = (VtxAddr4 - 0x600) / 40;
 
+		const bool persp = gDP.otherMode.texturePersp != 0;
+		const s16 stT = static_cast<s16>(_SHIFTR(params[1], 0, 16));
+		const s16 stS = static_cast<s16>(_SHIFTR(params[1], 16, 16));
 		SPVertex & vtx1 = drawer.getVertex(v1);
 		vtx1.s = 0.0f;
-		vtx1.t = _FIXED2FLOAT((s16)_SHIFTR(params[1], 0, 16), 5);
+		vtx1.t = persp ? _FIXED2FLOAT(stT, 5) : _FIXED2FLOAT(stT, 4);
 		SPVertex & vtx2 = drawer.getVertex(v2);
-		vtx2.s = _FIXED2FLOAT((s16)_SHIFTR(params[1], 16, 16), 5);
+		vtx2.s = persp ? _FIXED2FLOAT(stS, 5) : _FIXED2FLOAT(stS, 4);
 		vtx2.t = 0.0f;
 		SPVertex & vtx3 = drawer.getVertex(v3);
 		vtx3.s = 0.0f;
@@ -1886,13 +1891,13 @@ void F5Naboo_GenVertices0C()
 		s32 N1 = (N - _vd.E);
 		const u32 maxN = _SHIFTR(_E34, 0, 16);
 		s32 N2 = multAndClip(N1, R, maxN);
-		u64 J = (u64(_vd.E) * u64(I)) >> 16;
+		u64 J = std::min(static_cast<u64>(0x7FFFFFFFULL), (static_cast<u64>(_vd.E) * static_cast<u64>(I)) >> 16);
 		J *= J;
 		_vd.K = static_cast<u16>(K2);
 		_vd.L = static_cast<u16>(L2);
 		_vd.M = static_cast<u16>(M2);
 		_vd.N = static_cast<u16>(N2);
-		_vd.J = std::min(u16(0x7FFF), static_cast<u16>(J >> 47));
+		_vd.J = static_cast<u16>(std::min(static_cast<u64>(0x7FFFU), J >> 47));
 	};
 
 	const u32 _E40 = *CAST_DMEM(const u32*, 0xE40);
@@ -1938,12 +1943,12 @@ void F5Naboo_GenVertices0C()
 
 		// Step 7
 		const u32 factor3 = 0x7FFF - _vd.K;
-		_vd.color2.r = (((factor3 * _vd.color2.r + _vd.K * _vd.color1.r) << 1) >> 16) + 1;
-		_vd.color2.g = (((factor3 * _vd.color2.g + _vd.K * _vd.color1.g) << 1) >> 16) + 1;
-		_vd.color2.b = (((factor3 * _vd.color2.b + _vd.K * _vd.color1.b) << 1) >> 16) + 1;
+		_vd.color2.r = static_cast<u8>(((factor3 * _vd.color2.r + _vd.K * _vd.color1.r) << 1) >> 16);
+		_vd.color2.g = static_cast<u8>(((factor3 * _vd.color2.g + _vd.K * _vd.color1.g) << 1) >> 16);
+		_vd.color2.b = static_cast<u8>(((factor3 * _vd.color2.b + _vd.K * _vd.color1.b) << 1) >> 16);
 
 		_vd.color1.a = static_cast<u8>((_vd.K * _vd.K) >> 22);
-		_vd.color2.a = static_cast<u8>(((((0x7FFF - _vd.L) * A1 + _vd.L * 0xFF) << 1) >> 16) + 1);
+		_vd.color2.a = static_cast<u8>((((0x7FFF - _vd.L) * A1 + _vd.L * 0xFF) << 1) >> 16);
 
 		*CAST_DMEM(u32*, _addr + 0x0F0) = _vd.color1.color;
 		*CAST_DMEM(u32*, _addr + 0x168) = _vd.color2.color;
@@ -2003,7 +2008,7 @@ void F5Naboo_GenVertices0C()
 			vtxData[i] = pVtxSrc[i];
 			vtxData[i].x += X0;
 			vtxData[i].y += Y0;
-			vtxData[i].x += Z0;
+			vtxData[i].z += Z0;
 		}
 		gSPSWVertex(vtxData.data(), (vtxDstAddr - 0x600) / 40, numVtx);
 	};
@@ -2016,8 +2021,8 @@ void F5Naboo_GenVertices0C()
 	u16* params16 = reinterpret_cast<u16*>(params8);
 	data.AA = params16[0x6 ^ 1];
 	data.BB = params16[0x7 ^ 1];
-	data.CC = params8[0x1 ^ 3];
-	data.TT = params8[0x5 ^ 3];
+	data.CC = static_cast<s8>(params8[0x1 ^ 3]);
+	data.TT = static_cast<s8>(params8[0x5 ^ 3]);
 	data.EE = dmemSrcAddr;
 	data.HH = _SHIFTR(*CAST_DMEM(const u32*, 0xDB8), 16, 16);
 	data.DD = 0;
@@ -2111,13 +2116,13 @@ void F5Naboo_GenVertices09()
 		s32 N1 = (N - _vd.E);
 		const u32 maxN = _SHIFTR(_E34, 0, 16);
 		s32 N2 = multAndClip(N1, R, maxN);
-		u64 J = (u64(_vd.E) * u64(I)) >> 16;
+		u64 J = std::min(static_cast<u64>(0x7FFFFFFFULL), (static_cast<u64>(_vd.E) * static_cast<u64>(I)) >> 16);
 		J *= J;
 		_vd.K = static_cast<u16>(K2);
 		_vd.L = static_cast<u16>(L2);
 		_vd.M = static_cast<u16>(M2);
 		_vd.N = static_cast<u16>(N2);
-		_vd.J = std::min(u16(0x7FFF), static_cast<u16>(J >> 47));
+		_vd.J = static_cast<u16>(std::min(static_cast<u64>(0x7FFFU), J >> 47));
 	};
 
 	const u32 _E40 = *CAST_DMEM(const u32*, 0xE40);
@@ -2179,9 +2184,9 @@ void F5Naboo_GenVertices09()
 
 		// Step 5
 		const u32 factor3 = 0x7FFF - _vd.K;
-		_vd.color2.r = (((factor3 * _vd.color2.r + _vd.K * _vd.color1.r) << 1) >> 16) + 1;
-		_vd.color2.g = (((factor3 * _vd.color2.g + _vd.K * _vd.color1.g) << 1) >> 16) + 1;
-		_vd.color2.b = (((factor3 * _vd.color2.b + _vd.K * _vd.color1.b) << 1) >> 16) + 1;
+		_vd.color2.r = static_cast<u8>(((factor3 * _vd.color2.r + _vd.K * _vd.color1.r) << 1) >> 16);
+		_vd.color2.g = static_cast<u8>(((factor3 * _vd.color2.g + _vd.K * _vd.color1.g) << 1) >> 16);
+		_vd.color2.b = static_cast<u8>(((factor3 * _vd.color2.b + _vd.K * _vd.color1.b) << 1) >> 16);
 		_vd.vtx.y = ((factor3 * Y2 + _vd.K * Y1) << 1) >> 16;
 
 		// Step 7
@@ -2247,7 +2252,7 @@ void F5Naboo_GenVertices09()
 			vtxData[i] = pVtxSrc[i];
 			vtxData[i].x += X0;
 			vtxData[i].y += Y0;
-			vtxData[i].x += Z0;
+			vtxData[i].z += Z0;
 		}
 		gSPSWVertex(vtxData.data(), (vtxDstAddr - 0x600) / 40, numVtx);
 	};
@@ -2260,8 +2265,8 @@ void F5Naboo_GenVertices09()
 	u16* params16 = reinterpret_cast<u16*>(params8);
 	data.AA = params16[0x6 ^ 1];
 	data.BB = params16[0x7 ^ 1];
-	data.CC = params8[0x1 ^ 3];
-	data.TT = params8[0x5 ^ 3];
+	data.CC = static_cast<s8>(params8[0x1 ^ 3]);
+	data.TT = static_cast<s8>(params8[0x5 ^ 3]);
 	data.EE = dmemSrcAddr;
 	data.HH = _SHIFTR(*CAST_DMEM(const u32*, 0xDB8), 16, 16);
 	data.DD = 0;
