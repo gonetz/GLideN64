@@ -300,9 +300,15 @@ static
 void TriGen0000_PrepareVtxData(const u32 * _params, std::vector<u16> & _data)
 {
 	const u32 dataAddr = _SHIFTR(_params[2], 0, 24) & 0x00FFFFF8;
+	const u32 startIdx = _params[2] & 0x07;
+	if (!isRDRAMRangeValid(dataAddr, ((startIdx + 25 + 3) & ~3U))) {
+		DebugMsg(DEBUG_NORMAL | DEBUG_ERROR,
+			"// TriGen0000_PrepareVtxData: vertex data at 0x%08x lies outside RDRAM\n", dataAddr);
+		return;
+	}
 	const s8* rdram_data8 = (const s8*)(RDRAM + dataAddr);
 
-	u32 idx8 = _params[2] & 0x07;
+	u32 idx8 = startIdx;
 	u32 dataIdx = 0;
 
 	for (u32 i = 0; i < 25; ++i) {
@@ -318,12 +324,18 @@ static
 void TriGen0001_PrepareVtxData(const u32 * _params, std::vector<u16> & _data)
 {
 	const u32 dataSize = (_SHIFTR(_params[4], 16, 16) + 0x16) & 0xFF0;
-	_data.resize(dataSize / 2);
+	_data.resize(std::max(10U, dataSize / 2), 0);
 	const u32 dataAddr = _SHIFTR(_params[2], 0, 24) & 0x00FFFFF8;
+	const u32 startIdx = _params[2] & 0x07;
+	if (!isRDRAMRangeValid(dataAddr, ((std::max(dataSize, startIdx + 25) + 3) & ~3U))) {
+		DebugMsg(DEBUG_NORMAL | DEBUG_ERROR,
+			"// TriGen0001_PrepareVtxData: vertex data at 0x%08x lies outside RDRAM\n", dataAddr);
+		return;
+	}
 
 	const s8* rdram_data8 = (const s8*)(RDRAM + dataAddr);
 
-	u32 idx8 = _params[2] & 0x07;
+	u32 idx8 = startIdx;
 	u32 dataIdx = 0;
 
 	do {
@@ -331,7 +343,8 @@ void TriGen0001_PrepareVtxData(const u32 * _params, std::vector<u16> & _data)
 			const s8 val = rdram_data8[idx8^3];
 			idx8 += 2;
 			u16 res = _SHIFTL(val, 4, 8) | (val < 0 ? 0xF000 : 0);
-			_data[dataIdx^1] = res;
+			if ((dataIdx^1) < _data.size())
+				_data[dataIdx^1] = res;
 			++dataIdx;
 		}
 		idx8 += 4;
@@ -379,10 +392,17 @@ void TriGen00_correctColorForPonderation(u32* _pColor, u32 _src1, u32 _src2, u32
 }
 
 static
-void TriGen0000_option_00000100(const u32 * _params, std::vector<u16> & _vtxData, std::vector<u32> & _colorData, std::vector<SWRSTriangle> & _triangles)
+bool TriGen0000_option_00000100(const u32 * _params, std::vector<u16> & _vtxData, std::vector<u32> & _colorData, std::vector<SWRSTriangle> & _triangles)
 {
-	if ((_params[1] & 0xFF00) != 0x0100)
-		return;
+	if ((_params[1] & 0xFF00) == 0)
+		return false;
+
+	// If the coarser LOD-1 neighbor on this edge is morphing, morph coarse midpoint k=2 first.
+	const u16 ponderation1 = _SHIFTR(_params[6], 0, 16);
+	if (ponderation1 != 0) {
+		TriGen00_correctVertexForPonderation(_vtxData, 1, 5, 3, ponderation1);
+		TriGen00_correctColorForPonderation(_colorData.data(), 0, 4, 2, ponderation1);
+	}
 
 	// Correct vertex data
 	TriGen00_correctVertexForOption(_vtxData, 1, 3, 0);
@@ -397,6 +417,7 @@ void TriGen0000_option_00000100(const u32 * _params, std::vector<u16> & _vtxData
 	_triangles.push_back(t1);
 	SWRSTriangle t2 = { 10, 20, 15, 0 };
 	_triangles.push_back(t2);
+	return true;
 }
 
 static
@@ -416,10 +437,17 @@ void TriGen0000_ponderation1(const u32 * _params, std::vector<u16> & _vtxData, s
 }
 
 static
-void TriGen0000_option_00000001(const u32 * _params, std::vector<u16> & _vtxData, std::vector<u32> & _colorData, std::vector<SWRSTriangle> & _triangles)
+bool TriGen0000_option_00000001(const u32 * _params, std::vector<u16> & _vtxData, std::vector<u32> & _colorData, std::vector<SWRSTriangle> & _triangles)
 {
-	if ((_params[1] & 0xFF) != 0x01)
-		return;
+	if ((_params[1] & 0xFF) == 0)
+		return false;
+
+	// If the coarser LOD-1 neighbor on this edge is morphing, morph coarse midpoint k=22 first.
+	const u16 ponderation2 = _SHIFTR(_params[7], 16, 16);
+	if (ponderation2 != 0) {
+		TriGen00_correctVertexForPonderation(_vtxData, 21, 25, 23, ponderation2);
+		TriGen00_correctColorForPonderation(_colorData.data(), 20, 24, 22, ponderation2);
+	}
 
 	// Correct vertex data
 	TriGen00_correctVertexForOption(_vtxData, 21, 23, 20);
@@ -434,6 +462,7 @@ void TriGen0000_option_00000001(const u32 * _params, std::vector<u16> & _vtxData
 	_triangles.push_back(t1);
 	SWRSTriangle t2 = { 14, 19, 24, 0 };
 	_triangles.push_back(t2);
+	return true;
 }
 
 static
@@ -453,10 +482,17 @@ void TriGen0000_ponderation2(const u32 * _params, std::vector<u16> & _vtxData, s
 }
 
 static
-void TriGen0000_option_01000000(const u32 * _params, std::vector<u16> & _vtxData, std::vector<u32> & _colorData, std::vector<SWRSTriangle> & _triangles)
+bool TriGen0000_option_01000000(const u32 * _params, std::vector<u16> & _vtxData, std::vector<u32> & _colorData, std::vector<SWRSTriangle> & _triangles)
 {
-	if ((_params[1] & 0xFF000000) != 0x01000000)
-		return;
+	if ((_params[1] & 0xFF000000) == 0)
+		return false;
+
+	// If the coarser LOD-1 neighbor on this edge is morphing, morph coarse midpoint k=10 first.
+	const u16 ponderation3 = _SHIFTR(_params[5], 0, 16);
+	if (ponderation3 != 0) {
+		TriGen00_correctVertexForPonderation(_vtxData, 1, 21, 11, ponderation3);
+		TriGen00_correctColorForPonderation(_colorData.data(), 0, 20, 10, ponderation3);
+	}
 
 	// Correct vertex data
 	TriGen00_correctVertexForOption(_vtxData, 1, 11, 4);
@@ -471,6 +507,7 @@ void TriGen0000_option_01000000(const u32 * _params, std::vector<u16> & _vtxData
 	_triangles.push_back(t1);
 	SWRSTriangle t2 = { 2, 3, 4, 0 };
 	_triangles.push_back(t2);
+	return true;
 }
 
 static
@@ -490,10 +527,17 @@ void TriGen0000_ponderation3(const u32 * _params, std::vector<u16> & _vtxData, s
 }
 
 static
-void TriGen0000_option_00010000(const u32 * _params, std::vector<u16> & _vtxData, std::vector<u32> & _colorData, std::vector<SWRSTriangle> & _triangles)
+bool TriGen0000_option_00010000(const u32 * _params, std::vector<u16> & _vtxData, std::vector<u32> & _colorData, std::vector<SWRSTriangle> & _triangles)
 {
-	if ((_params[1] & 0xFF0000) != 0x010000)
-		return;
+	if ((_params[1] & 0xFF0000) == 0)
+		return false;
+
+	// If the coarser LOD-1 neighbor on this edge is morphing, morph coarse midpoint k=14 first.
+	const u16 ponderation4 = _SHIFTR(_params[6], 16, 16);
+	if (ponderation4 != 0) {
+		TriGen00_correctVertexForPonderation(_vtxData, 5, 25, 15, ponderation4);
+		TriGen00_correctColorForPonderation(_colorData.data(), 4, 24, 14, ponderation4);
+	}
 
 	// Correct vertex data
 	TriGen00_correctVertexForOption(_vtxData, 5, 15, 8);
@@ -508,6 +552,7 @@ void TriGen0000_option_00010000(const u32 * _params, std::vector<u16> & _vtxData
 	_triangles.push_back(t1);
 	SWRSTriangle t2 = { 20, 22, 21, 0 };
 	_triangles.push_back(t2);
+	return true;
 }
 
 static
@@ -594,11 +639,11 @@ void TriGen0001_option_01010102(const u32 * _params,
 								std::vector<u32> & _colorData,
 								std::vector<SWRSTriangle> & _triangles)
 {
-	if ((_params[1] & 0xFF) != 0x02)
+	if (_SHIFTR(_params[1], 0, 8) <= 1)
 		return;
 
-	// Correct vertex data
-	TriGen00_correctVertexForOption(_vtxData, 7, 9, 8);
+	// Correct vertex data (logical k=7 is stored at 7 ^ 1 = 6)
+	TriGen00_correctVertexForOption(_vtxData, 7, 9, 6);
 
 	// Correct color data
 	TriGen00_correctColorForOption(_colorData.data(), 6, 8, 7);
@@ -825,6 +870,8 @@ void TriGen00_BuildTextureCoords(u32 _step, const u32 * _params, std::vector<u32
 inline
 int screenZ(const SPVertex & _v)
 {
+	if (_v.w == 0.0f)
+		return 0;
 	return int(((_v.z / _v.w) * gSP.viewport.vscale[2] + gSP.viewport.vtrans[2])*32768.0f);
 }
 
@@ -838,7 +885,13 @@ int calcAvrgZ(GraphicsDrawer & drawer, const SWRSTriangle & t)
 }
 
 static
-void TriGen0000()
+bool SWRSTriangleCompareAsc(const SWRSTriangle & _first, const SWRSTriangle & _second)
+{
+	return _first.avrgZ < _second.avrgZ;
+}
+
+static
+void TriGen0000(bool _invertZ)
 {
 	const u32* params = (const u32*)&RDRAM[RSP.PC[RSP.PCi]];
 
@@ -854,14 +907,14 @@ void TriGen0000()
 
 	// Step 1.1 Options
 
-	TriGen0000_option_00000100(params, vtxData16, colorData, triangles);
-	TriGen0000_ponderation1(params, vtxData16, colorData);
-	TriGen0000_option_00000001(params, vtxData16, colorData, triangles);
-	TriGen0000_ponderation2(params, vtxData16, colorData);
-	TriGen0000_option_01000000(params, vtxData16, colorData, triangles);
-	TriGen0000_ponderation3(params, vtxData16, colorData);
-	TriGen0000_option_00010000(params, vtxData16, colorData, triangles);
-	TriGen0000_ponderation4(params, vtxData16, colorData);
+	if (!TriGen0000_option_00000100(params, vtxData16, colorData, triangles))
+		TriGen0000_ponderation1(params, vtxData16, colorData);
+	if (!TriGen0000_option_00000001(params, vtxData16, colorData, triangles))
+		TriGen0000_ponderation2(params, vtxData16, colorData);
+	if (!TriGen0000_option_01000000(params, vtxData16, colorData, triangles))
+		TriGen0000_ponderation3(params, vtxData16, colorData);
+	if (!TriGen0000_option_00010000(params, vtxData16, colorData, triangles))
+		TriGen0000_ponderation4(params, vtxData16, colorData);
 	TriGen0000_ponderation5(params, vtxData16, colorData);
 
 	// Step 2. Build vertex data from bytes obtained on Step 1.
@@ -897,7 +950,7 @@ void TriGen0000()
 		triangles.push_back(t);
 		triangles.back().avrgZ = calcAvrgZ(drawer, t);
 	}
-	std::stable_sort(triangles.begin(), triangles.end(), SWRSTriangleCompare);
+	std::stable_sort(triangles.begin(), triangles.end(), _invertZ ? SWRSTriangleCompareAsc : SWRSTriangleCompare);
 
 	for (const auto& t : triangles) {
 		gSP1Triangle(t.V0, t.V1, t.V2);
@@ -906,7 +959,7 @@ void TriGen0000()
 }
 
 static
-void TriGen0001()
+void TriGen0001(bool _invertZ)
 {
 	const u32* params = (const u32*)&RDRAM[RSP.PC[RSP.PCi]];
 
@@ -917,6 +970,8 @@ void TriGen0001()
 
 	std::vector<u16> vtxData16;
 	TriGen0001_PrepareVtxData(params, vtxData16);
+	if (colorData.size() < 9 || vtxData16.size() < 10)
+		return;
 
 	std::vector<SWRSTriangle> triangles;
 
@@ -965,7 +1020,7 @@ void TriGen0001()
 		triangles.push_back(t);
 		triangles.back().avrgZ = calcAvrgZ(drawer, t);
 	}
-	std::stable_sort(triangles.begin(), triangles.end(), SWRSTriangleCompare);
+	std::stable_sort(triangles.begin(), triangles.end(), _invertZ ? SWRSTriangleCompareAsc : SWRSTriangleCompare);
 
 	for (const auto& t : triangles) {
 		gSP1Triangle(t.V0, t.V1, t.V2);
@@ -974,7 +1029,57 @@ void TriGen0001()
 }
 
 static
-void TriGen02()
+void TriGen0002(bool _invertZ)
+{
+	const u32* params = (const u32*)&RDRAM[RSP.PC[RSP.PCi]];
+	const u32 gs = _SHIFTR(params[0], 16, 8);
+	if (gs < 2)
+		return;
+	const u32 hAddr = _SHIFTR(params[2], 0, 24);
+	const u32 cAddr = _SHIFTR(params[3], 0, 24);
+	if (!isRDRAMRangeValid(hAddr, gs * gs) || !isRDRAMRangeValid(cAddr, gs * gs * sizeof(u32)))
+		return;
+
+	const u32 corners[4] = { 0, gs - 1, (gs - 1) * gs, gs * gs - 1 };
+	u32 synthParams[10];
+	memcpy(synthParams, params, sizeof(synthParams));
+	auto readHeight16 = [&](u32 idx) -> u16 {
+		const s8 val = static_cast<s8>(RDRAM[(hAddr + idx) ^ 3]);
+		return static_cast<u16>(static_cast<s16>(val) << 4);
+	};
+	// params[1]: (h00 << 16) | h10, params[2]: (h01 << 16) | h11
+	synthParams[1] = (static_cast<u32>(readHeight16(corners[0])) << 16) | readHeight16(corners[1]);
+	synthParams[2] = (static_cast<u32>(readHeight16(corners[2])) << 16) | readHeight16(corners[3]);
+	for (u32 i = 0; i < 4; ++i)
+		memcpy(&synthParams[3 + i], RDRAM + cAddr + corners[i] * sizeof(u32), sizeof(u32));
+
+	u32 vecdata[8];
+	TriGen02_BuildVtxData(synthParams, vecdata);
+	const SWVertex * vertex = (const SWVertex*)&vecdata[0];
+	gSPSWVertex(vertex, 4, nullptr);
+	GraphicsDrawer & drawer = dwnd().getDrawer();
+
+	const u32 vert[4] = { 0, 1, 2, 3 };
+	const u32 colorbase[4] = { synthParams[3], synthParams[4], synthParams[5], synthParams[6] };
+	const u32 color[4] = { 0, 4, 8, 12 };
+	const u32 tex = _SHIFTR(params[7], 0, 16);
+	const u32 texbase[4] = { tex, tex | (tex << 16), 0, (tex << 16) };
+
+	F3DSWRS_PrepareVertices(vert, (u8*)colorbase, color, (u8*)texbase, true, false, gDP.otherMode.texturePersp != 0, 4);
+
+	SPVertex & vtx2 = drawer.getVertex(1);
+	SPVertex & vtx3 = drawer.getVertex(2);
+	const f32 z2 = (vtx2.w != 0.0f) ? (vtx2.z / vtx2.w) : 0.0f;
+	const f32 z3 = (vtx3.w != 0.0f) ? (vtx3.z / vtx3.w) : 0.0f;
+	if ((z3 > z2) != _invertZ)
+		gSP2Triangles(0, 1, 3, 0, 0, 3, 2, 0);
+	else
+		gSP2Triangles(0, 3, 2, 0, 0, 1, 3, 0);
+	drawer.drawTriangles();
+}
+
+static
+void TriGen02(bool _invertZ)
 {
 	const u32* params = (const u32*)&RDRAM[RSP.PC[RSP.PCi]];
 
@@ -1001,7 +1106,9 @@ void TriGen02()
 	SPVertex & vtx2 = drawer.getVertex(v2);
 	SPVertex & vtx3 = drawer.getVertex(v3);
 
-	if (vtx3.z / vtx3.w > vtx2.z / vtx2.w)
+	const f32 z2 = (vtx2.w != 0.0f) ? (vtx2.z / vtx2.w) : 0.0f;
+	const f32 z3 = (vtx3.w != 0.0f) ? (vtx3.z / vtx3.w) : 0.0f;
+	if ((z3 > z2) != _invertZ)
 		gSP2Triangles(v1, v2, v4, 0, v1, v4, v3, 0);
 	else
 		gSP2Triangles(v1, v4, v3, 0, v1, v2, v4, 0);
@@ -1012,31 +1119,32 @@ void F3DSWRS_TriGen(u32 _w0, u32 _w1)
 {
 	DebugMsg(DEBUG_NORMAL, "F3DSWRS_TriGen (0x%08x, 0x%08x)\n", _w0, _w1);
 
+	if ((RSP.PC[RSP.PCi] + 40) > RDRAMSize) {
+		RSP.PC[RSP.PCi] += 32;
+		return;
+	}
+
 	const u32 nextCmd = RSP.nextCmd;
 	RSP.nextCmd = G_TRI1;
 
-	const u32 mode = _SHIFTR(_w0, 8, 8);
-	switch (mode) {
-	case 0x00:
-	{
-		const u32 mode00 = _SHIFTR(_w0, 0, 8);
-		switch (mode00) {
+	const bool invertZ = (_w0 & 0x0100) != 0;
+	if ((_w0 & 0x0200) != 0) {
+		TriGen02(invertZ);
+	} else {
+		const u32 lod = _SHIFTR(_w0, 0, 8);
+		switch (lod) {
 		case 0x00:
-			TriGen0000();
+			TriGen0000(invertZ);
 			break;
 		case 0x01:
-			TriGen0001();
+			TriGen0001(invertZ);
+			break;
+		case 0x02:
+			TriGen0002(invertZ);
 			break;
 		default:
 			break;
 		}
-	}
-		break;
-	case 0x02:
-		TriGen02();
-		break;
-	default:
-		break;
 	}
 
 	RSP.nextCmd = nextCmd;
