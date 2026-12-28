@@ -35,6 +35,7 @@
 #define F5INDI_MOVEWORD			0xBC
 #define F5INDI_TRI1				0xBF
 #define F5INDI_TEXRECT			0xE4
+#define F5INDI_TEXRECTFLIP		0xE5
 #define F5INDI_SETOTHERMODE		0xBA
 #define F5INDI_SETOTHERMODE_C	0xB9
 #define F5NABOO_BE				0xBE
@@ -42,7 +43,7 @@
 #define CAST_DMEM(type, addr) reinterpret_cast<type>(DMEM + addr)
 #define CAST_RDRAM(type, addr) reinterpret_cast<type>(RDRAM + addr)
 
-static u32 G_SET_DLIST_ADDR, G_BE, G_JUMPDL, G_INDI_TEXRECT;
+static u32 G_SET_DLIST_ADDR, G_BE, G_JUMPDL, G_INDI_TEXRECT, G_INDI_TEXRECTFLIP;
 
 struct IndiData {
 	s32 mtx_st_adjust[16];
@@ -628,40 +629,43 @@ static
 void F5INDI_CalcST(const u32* params, u32 * _st)
 {
 	const s16 * subs = CAST_DMEM(const s16*, 0x0F0);
-	const u16 * muls = CAST_DMEM(const u16*, 0x0EC);
+	const s16 * muls = CAST_DMEM(const s16*, 0x0EC);
 	const s32 * mtx = getIndiData().mtx_st_adjust;
 
 	const u32 num = (RSP.cmd == F5INDI_TRI2) ? 4 : 3;
 
 	for (u32 i = 0; i < num; ++i) {
 		const u32 idx = _SHIFTR(params[i + 4], 0, 8);
-		const s16 * coords = CAST_DMEM(const s16*, 0x170 + idx);
-		s16 X = coords[0x0 ^ 1];
-		s16 Y = coords[0x1 ^ 1];
-		s16 Z = coords[0x2 ^ 1];
+		const u32 off = (0x170U + idx) & 0x0FFEU;
+		if (off + 6U > 0x1000U) {
+			_st[i] = 0U;
+			continue;
+		}
+		const s16 * coords = CAST_DMEM(const s16*, off);
+		const s32 X = coords[0x0 ^ 1];
+		const s32 Y = coords[0x1 ^ 1];
+		const s32 Z = coords[0x2 ^ 1];
 		s32 X1 = X * mtx[0 + 4 * 0] + Y * mtx[0 + 4 * 1] + Z * mtx[0 + 4 * 2] + mtx[0 + 4 * 3];
 		s32 Y1 = X * mtx[1 + 4 * 0] + Y * mtx[1 + 4 * 1] + Z * mtx[1 + 4 * 2] + mtx[1 + 4 * 3];
 		s32 Z1 = X * mtx[2 + 4 * 0] + Y * mtx[2 + 4 * 1] + Z * mtx[2 + 4 * 2] + mtx[2 + 4 * 3];
-		X1 -= static_cast<s32>(static_cast<u32>(subs[0x0 ^ 1]) << 16);
-		Y1 -= static_cast<s32>(static_cast<u32>(subs[0x1 ^ 1]) << 16);
-		Z1 -= static_cast<s32>(static_cast<u32>(subs[0x2 ^ 1]) << 16);
-		u64 X2 = static_cast<u64>(X1);
-		u64 X2_2 = (X2 * X2) >> 16;
-		u64 Y2 = static_cast<u64>(Y1);
-		u64 Y2_2 = (Y2 * Y2) >> 16;
-		u64 Z2 = static_cast<u64>(Z1);
-		u64 Z2_2 = (Z2 * Z2) >> 16;
-		u64 R = X2_2 + Y2_2 + Z2_2;
+		X1 -= static_cast<s32>(static_cast<u32>(static_cast<u16>(subs[0x0 ^ 1])) << 16);
+		Y1 -= static_cast<s32>(static_cast<u32>(static_cast<u16>(subs[0x1 ^ 1])) << 16);
+		Z1 -= static_cast<s32>(static_cast<u32>(static_cast<u16>(subs[0x2 ^ 1])) << 16);
+		const s64 X2 = static_cast<s64>(X1);
+		const s64 Y2 = static_cast<s64>(Y1);
+		const s64 Z2 = static_cast<s64>(Z1);
+		const u64 R = static_cast<u64>(((X2 * X2) >> 16) + ((Y2 * Y2) >> 16) + ((Z2 * Z2) >> 16));
 		u32 R1 = static_cast<u32>(R);
-		if (R > 0x0000FFFFFFFF)
-			R1 = 0x7FFF0000 | (R & 0xFFFF);
-		u32 D = static_cast<u32>(sqrt(R1));
-		D = 0xFFFFFFFF / (D * 0x300);
-		u32 V = static_cast<u32>((D * X2) >> 16);
-		u32 W = static_cast<u32>((D * Y2) >> 16);
-		u32 S = (V * muls[0x0 ^ 1]) >> 16;
-		u32 T = (W * muls[0x1 ^ 1]) >> 16;
-		_st[i] = (S << 16) | T;
+		if (R > 0x0000FFFFFFFFULL)
+			R1 = 0x7FFF0000U | static_cast<u32>(R & 0xFFFFU);
+		const u32 D0 = static_cast<u32>(sqrt(static_cast<double>(R1)));
+		const u32 denom = D0 * 0x300U;
+		const s64 D = (denom != 0U) ? static_cast<s64>(0xFFFFFFFFU / denom) : 0;
+		const s64 V = (D * X2) >> 16;
+		const s64 W = (D * Y2) >> 16;
+		const u16 S = static_cast<u16>(static_cast<s16>((V * static_cast<s64>(muls[0x0 ^ 1])) >> 16));
+		const u16 T = static_cast<u16>(static_cast<s16>((W * static_cast<s64>(muls[0x1 ^ 1])) >> 16));
+		_st[i] = (static_cast<u32>(S) << 16) | static_cast<u32>(T);
 	}
 }
 
@@ -672,13 +676,27 @@ void F5INDI_DoSubDList()
 	if (dlistAddr == 0)
 		return;
 
+	*CAST_DMEM(u32*, 0x58C) = 0U;
+
+	if (RSP.PCi >= (GBI.PCStackSize - 1) || (dlistAddr + 8U) > RDRAMSize)
+		return;
+
 	DebugMsg(DEBUG_LOW, "Start Sub DList\n");
 
+	const u32 savedW0 = RSP.w0;
+	const u32 savedW1 = RSP.w1;
+	const u32 savedCmd = RSP.cmd;
+	const u32 savedNextCmd = RSP.nextCmd;
+
 	RSP.PCi++;
+	const u32 startPCi = RSP.PCi;
 	RSP.F5DL[RSP.PCi] = _SHIFTR(*CAST_RDRAM(const u32*, dlistAddr), 0, 24);
 	RSP.PC[RSP.PCi] = dlistAddr + 8;
 
-	while (true) {
+	while (!RSP.halt) {
+		if ((RSP.PC[RSP.PCi] + 8U) > RDRAMSize)
+			break;
+
 		RSP.w0 = *CAST_RDRAM(u32*, RSP.PC[RSP.PCi]);
 		RSP.w1 = *CAST_RDRAM(u32*, RSP.PC[RSP.PCi] + 4);
 
@@ -686,16 +704,18 @@ void F5INDI_DoSubDList()
 
 		DebugMsg(DEBUG_LOW, "0x%08lX: CMD=0x%02X W0=0x%08X W1=0x%08X\n", RSP.PC[RSP.PCi], RSP.cmd, RSP.w0, RSP.w1);
 
-		if (RSP.w0 == 0xB8000000 && RSP.w1 == 0xFFFFFFFF)
+		if (RSP.cmd == F5INDI_ENDDL && RSP.PCi == startPCi)
 			break;
 
-		RSP.nextCmd = _SHIFTR(*CAST_RDRAM(const u32*, RSP.PC[RSP.PCi] + 8), 24, 8);
+		RSP.nextCmd = ((RSP.PC[RSP.PCi] + 12U) <= RDRAMSize)
+			? _SHIFTR(*CAST_RDRAM(const u32*, RSP.PC[RSP.PCi] + 8), 24, 8)
+			: 0U;
 
 		GBI.cmd[RSP.cmd](RSP.w0, RSP.w1);
 		RSP.PC[RSP.PCi] += 8;
 
-		if (RSP.nextCmd == 0xBD) {
-			// Naboo
+		if (RSP.PCi == startPCi && RSP.nextCmd == 0xBD) {
+			// Naboo terrain/water sub-DL ends with 0xBD saving the preceding command into 0xE58.
 			u32* command = CAST_DMEM(u32*, 0xE58);
 			command[0] = RSP.w0;
 			command[1] = RSP.w1;
@@ -703,8 +723,11 @@ void F5INDI_DoSubDList()
 		}
 	}
 
-	RSP.PCi--;
-	*CAST_DMEM(u32*, 0x58C) = 0U;
+	RSP.PCi = startPCi - 1;
+	RSP.w0 = savedW0;
+	RSP.w1 = savedW1;
+	RSP.cmd = savedCmd;
+	RSP.nextCmd = savedNextCmd;
 	DebugMsg(DEBUG_LOW, "End Sub DList\n");
 }
 
@@ -716,7 +739,7 @@ bool F5INDI_AddVertices(const u32 _vert[3], GraphicsDrawer & _drawer)
 	}
 
 	for (u32 i = 0; i < 3; ++i) {
-		SPVertex & vtx = _drawer.getVertex(_vert[i]);
+		SPVertex vtx = _drawer.getVertex(_vert[i]);
 
 		if ((gSP.geometryMode & G_SHADE) == 0) {
 			// Prim shading
@@ -740,7 +763,17 @@ void F5INDI_Tri(u32 _w0, u32 _w1)
 	const bool bTri2 = RSP.cmd == F5INDI_TRI2;
 	DebugMsg(DEBUG_NORMAL, "F5INDI_Tri%d (0x%08x, 0x%08x)\n", bTri2 ? 2 : 1, _w0, _w1);
 
-	const u32* params = CAST_RDRAM(const u32*, RSP.PC[RSP.PCi]);
+	const u32 cmdAddr = RSP.PC[RSP.PCi];
+	const bool useTex = (_w0 & 0x0200) != 0;
+	const u32 cmdWords = useTex ? 8U : 4U;
+	if (cmdAddr + cmdWords * 4U > RDRAMSize) {
+		if (useTex)
+			RSP.PC[RSP.PCi] += 16;
+		RSP.PC[RSP.PCi] += 8;
+		return;
+	}
+
+	const u32* params = CAST_RDRAM(const u32*, cmdAddr);
 	const u32 w3 = params[3];
 	const u32 v1 = (_SHIFTR(_w1, 16, 12) - 0x600) / 40;
 	const u32 v2 = (_SHIFTR(_w1,  0, 12) - 0x600) / 40;
@@ -748,68 +781,79 @@ void F5INDI_Tri(u32 _w0, u32 _w1)
 	const u32 v4 = (_SHIFTR( w3,  0, 12) - 0x600) / 40;
 	const u32 vert[4] = { v1, v2, v3, v4 };
 
-	const u32 w2 = params[2];
-	const u32 S1 = _SHIFTR(w2, 16, 8);
-	const u32 S2 = _SHIFTR(w2,  8, 8);
-	const u32 S3 = _SHIFTR(w2,  0, 8);
-	const u32 S4 = _SHIFTR(w2, 24, 8);
+	GraphicsDrawer & drawer = dwnd().getDrawer();
+	const u32 vert1[3] = { v1, v2, v3 };
+	const u32 vert2[3] = { v1, v3, v4 };
+	const bool anyVisible = !drawer.isClipped(vert1[0], vert1[1], vert1[2]) ||
+		(bTri2 && !drawer.isClipped(vert2[0], vert2[1], vert2[2]));
 
-	const u32 C1 = *CAST_DMEM(const u32*, 0xD40 + S1);
-	const u32 C2 = *CAST_DMEM(const u32*, 0xD40 + S2);
-	const u32 C3 = *CAST_DMEM(const u32*, 0xD40 + S3);
-	const u32 C4 = *CAST_DMEM(const u32*, 0xD40 + S4);
-	const u32 colors[4] = { C1, C2, C3, C4 };
-
-	const bool useTex = (_w0 & 0x0200) != 0;
-
-	u32 ST[4];
-	const u32 * texbase;
-	if ((_w0 & 0x0800) != 0) {
-		F5INDI_CalcST(params, ST);
-		texbase = ST;
-	} else {
-		texbase = params + 4;
+	// Execute any deferred material sub-DL BEFORE reading texturePersp / depthSource / primDepth
+	// and flush any previously batched triangles first so they keep their own state.
+	if (anyVisible && _SHIFTR(*CAST_DMEM(const u32*, 0x58C), 0, 24) != 0) {
+		if (drawer.getDMAVerticesCount() > 0)
+			drawer.drawDMATriangles(drawer.getDMAVerticesCount());
+		F5INDI_DoSubDList();
 	}
 
-	// PrepareVertices
-	const bool persp = gDP.otherMode.texturePersp != 0;
-	const u8* colorbase = reinterpret_cast<const u8*>(colors);
-	const u32 count = bTri2 ? 4 : 3;
-	GraphicsDrawer & drawer = dwnd().getDrawer();
-	for (u32 i = 0; i < count; ++i) {
-		SPVertex & vtx = drawer.getVertex(vert[i]);
-		const u8 *color = colorbase;
-		colorbase += 4;
-		vtx.r = color[3] * 0.0039215689f;
-		vtx.g = color[2] * 0.0039215689f;
-		vtx.b = color[1] * 0.0039215689f;
-		vtx.a = color[0] * 0.0039215689f;
+	if (anyVisible) {
+		const u32 w2 = params[2];
+		const u32 S1 = _SHIFTR(w2, 16, 8);
+		const u32 S2 = _SHIFTR(w2,  8, 8);
+		const u32 S3 = _SHIFTR(w2,  0, 8);
+		const u32 S4 = _SHIFTR(w2, 24, 8);
 
-		if (useTex) {
-			const u32 st = texbase[i];
-			s16 s = (s16)_SHIFTR(st, 16, 16);
-			s16 t = (s16)_SHIFTR(st, 0, 16);
-			if (persp) {
-				vtx.s = _FIXED2FLOAT(s, 5);
-				vtx.t = _FIXED2FLOAT(t, 5);
-			} else {
-				vtx.s = _FIXED2FLOAT(s, 4);
-				vtx.t = _FIXED2FLOAT(t, 4);
+		const u32 C1 = *CAST_DMEM(const u32*, 0xD40 + S1);
+		const u32 C2 = *CAST_DMEM(const u32*, 0xD40 + S2);
+		const u32 C3 = *CAST_DMEM(const u32*, 0xD40 + S3);
+		const u32 C4 = *CAST_DMEM(const u32*, 0xD40 + S4);
+		const u32 colors[4] = { C1, C2, C3, C4 };
+
+		u32 ST[4];
+		const u32 * texbase;
+		if ((_w0 & 0x0800) != 0) {
+			F5INDI_CalcST(params, ST);
+			texbase = ST;
+		} else {
+			texbase = params + 4;
+		}
+
+		// PrepareVertices
+		const bool persp = gDP.otherMode.texturePersp != 0;
+		const u8* colorbase = reinterpret_cast<const u8*>(colors);
+		const u32 count = bTri2 ? 4 : 3;
+		for (u32 i = 0; i < count; ++i) {
+			SPVertex & vtx = drawer.getVertex(vert[i]);
+			const u8 *color = colorbase;
+			colorbase += 4;
+			vtx.r = color[3] * 0.0039215689f;
+			vtx.g = color[2] * 0.0039215689f;
+			vtx.b = color[1] * 0.0039215689f;
+			vtx.a = color[0] * 0.0039215689f;
+
+			if (useTex) {
+				const u32 st = texbase[i];
+				s16 s = (s16)_SHIFTR(st, 16, 16);
+				s16 t = (s16)_SHIFTR(st, 0, 16);
+				if (persp) {
+					vtx.s = _FIXED2FLOAT(s, 5);
+					vtx.t = _FIXED2FLOAT(t, 5);
+				} else {
+					vtx.s = _FIXED2FLOAT(s, 4);
+					vtx.t = _FIXED2FLOAT(t, 4);
+				}
 			}
+		}
+
+		F5INDI_AddVertices(vert1, drawer);
+		if (bTri2) {
+			F5INDI_AddVertices(vert2, drawer);
 		}
 	}
 
-	const u32 vert1[3] = { v1, v2, v3 };
-	bool triAdded = F5INDI_AddVertices(vert1, drawer);
-	if (bTri2) {
-		const u32 vert2[3] = { v1, v3, v4 };
-		triAdded |= F5INDI_AddVertices(vert2, drawer);
-	}
-
-	if (triAdded)
-		F5INDI_DoSubDList();
-
-	RSP.nextCmd = _SHIFTR(params[8], 24, 8);
+	// Untextured triangles are 16 bytes (4 words), textured triangles are 32 bytes (8 words).
+	RSP.nextCmd = (cmdAddr + (cmdWords + 1U) * 4U <= RDRAMSize)
+		? _SHIFTR(params[cmdWords], 24, 8)
+		: 0U;
 	if (RSP.nextCmd != G_TRI1 && RSP.nextCmd != G_TRI2) {
 		drawer.drawDMATriangles(drawer.getDMAVerticesCount());
 	}
@@ -2221,6 +2265,14 @@ void F5INDI_Texrect(u32 _w0, u32 _w1)
 }
 
 static
+void F5INDI_TexrectFlip(u32 _w0, u32 _w1)
+{
+	DebugMsg(DEBUG_NORMAL, "F5INDI_TexrectFlip (0x%08x, 0x%08x)\n", _w0, _w1);
+	F5INDI_DoSubDList();
+	RDP_TexRectFlip(_w0, _w1);
+}
+
+static
 void F5INDI_JumpDL(u32 _w0, u32 _w1)
 {
 	DebugMsg(DEBUG_NORMAL, "F5INDI_JumpDL\n");
@@ -2366,4 +2418,5 @@ void F5Indi_Naboo_Init()
 	GBI_SetGBI(G_BE,					F5NABOO_BE,					F5NABOO_TexturedPolygons);
 	GBI_SetGBI(G_TRI1,					F5INDI_TRI1,				F5INDI_Tri);
 	GBI_SetGBI(G_INDI_TEXRECT,			F5INDI_TEXRECT,				F5INDI_Texrect);
+	GBI_SetGBI(G_INDI_TEXRECTFLIP,		F5INDI_TEXRECTFLIP,			F5INDI_TexrectFlip);
 }
